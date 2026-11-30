@@ -32,6 +32,9 @@ CASE
  ELSE GRPNOME
 END GRUPO,
 CASE
+ -- Linha Cal Industrial (30/11/2026): cal granel (hidráulica e hidratada) e cal hidratada big bag.
+ -- Os ensacados continuam em Construção Civil. Manter igual nas duas metades do UNION.
+ WHEN ESTQCOD IN (191, 223, 2737, 11582, 2833, 11589, 14731) THEN 'CAL INDUSTRIAL'
  WHEN ESTQGALM IN (1587, 1828) THEN 'AGRONEGOCIO'
  ELSE 'CONSTRUCAO CIVIL'
 END SEGMENTO_PRODUTO,
@@ -151,6 +154,9 @@ CASE
  ELSE GRPNOME
 END GRUPO,
 CASE
+ -- Linha Cal Industrial (30/11/2026): cal granel (hidráulica e hidratada) e cal hidratada big bag.
+ -- Os ensacados continuam em Construção Civil. Manter igual nas duas metades do UNION.
+ WHEN ESTQCOD IN (191, 223, 2737, 11582, 2833, 11589, 14731) THEN 'CAL INDUSTRIAL'
  WHEN ESTQGALM IN (1587, 1828) THEN 'AGRONEGOCIO'
  ELSE 'CONSTRUCAO CIVIL'
 END SEGMENTO_PRODUTO,
