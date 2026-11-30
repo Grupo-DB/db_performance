@@ -143,6 +143,17 @@ def enviar_notificacoes(usuario_id):
             print(f"Erro ao enviar notificação: {str(e)}")
 
     print(f"Notificações enviadas para o usuário {usuario.username}: {notificacoes_enviadas}")
+    _push_avaliacoes({usuario.pk: notificacoes_enviadas})
+
+
+def _push_avaliacoes(pendentes_por_usuario):
+    """Um push por avaliador com o total — o sino ganha uma linha por avaliado, o celular não."""
+    from push.servico import enviar
+    for uid, n in pendentes_por_usuario.items():
+        if n:
+            enviar([uid], 'Avaliações pendentes',
+                   f'Você tem {n} avaliação(ões) pendente(s) neste período.',
+                   url='/avaliacoes/novaliacao', tag='avaliacoes-pendentes', sincrono=True)
 
 
 @shared_task
@@ -283,6 +294,7 @@ def enviar_notificacoes_para_todos_avaliadores():
     trimestre_atual = obterTrimestre(now)
 
     notificacoes_enviadas = 0
+    por_usuario = {}
     # Enviar notificações para os avaliadores com pendência no trimestre atual
     for avaliador, pendentes in avaliadores_com_pendencias(trimestre_atual):
         for avaliado in pendentes:
@@ -296,9 +308,11 @@ def enviar_notificacoes_para_todos_avaliadores():
                         description=f'Nova avaliação pendente no período atual para {avaliado.nome}'
                     )
                     notificacoes_enviadas += 1
+                    por_usuario[avaliador.user_id] = por_usuario.get(avaliador.user_id, 0) + 1
                 except IntegrityError as e:
                     # Log do erro e continue
                     print(f"Erro ao enviar notificação: {str(e)}")    
+    _push_avaliacoes(por_usuario)
 
 @shared_task
 def enviar_emails_completos_para_todos_avaliadores():

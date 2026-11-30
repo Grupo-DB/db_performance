@@ -90,8 +90,26 @@ def preparar_rejeicao(s: Suspensao, nc: NCCritica, usuario):
     return _criar(EmailVistoria.REJEICAO, s, _assunto('CORREÇÃO REJEITADA', s), para, nc.resposta), 0
 
 
+def _push(email: EmailVistoria) -> None:
+    """Push na hora para quem tem login com o e-mail da lista (o e-mail da suspensão espera o adesivo)."""
+    from django.contrib.auth.models import User
+    from push.servico import enviar as enviar_push
+    para = {e.strip().lower() for e in (email.destinatarios or '').split(';') if e.strip()}
+    if not para:
+        return
+    usuarios = [u for u in User.objects.filter(is_active=True).exclude(email='').only('id', 'email')
+                if u.email.strip().lower() in para]
+    titulo, _, corpo = email.assunto.partition('] ')
+    enviar_push(usuarios, titulo.lstrip('[').capitalize() or 'Vistorias', corpo or email.assunto,
+                url='/vistorias/suspensoes', tag=f'vist-{email.suspensao_id}')
+
+
 def agendar(preparado) -> None:
     email, atraso = preparado
+    try:
+        _push(email)
+    except Exception:  # noqa: BLE001 — push é complemento; o e-mail segue
+        logging.getLogger(__name__).exception('vistorias: falha no push')
 
     def depois():
         if atraso:

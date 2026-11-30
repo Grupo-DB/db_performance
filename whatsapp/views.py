@@ -189,13 +189,15 @@ class ConversaViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin,
         conversa.save(update_fields=['fila', 'responsavel'])
         # Avisa quem passa a enxergar a conversa: com responsável definido é só
         # ele; sem responsável, os atendentes daquele número.
-        WhatsAppNotificacao.objects.bulk_create([
+        transferidas = WhatsAppNotificacao.objects.bulk_create([
             WhatsAppNotificacao(
                 conversa=conversa, usuario_notificado=usuario,
                 tipo='CONVERSA_TRANSFERIDA', mensagem=f"Conversa de {conversa.contato_nome or conversa.contato_telefone} transferida para sua fila",
             )
             for usuario in services.usuarios_para_avisar(conversa)
         ])
+        from push.servico import avisar
+        avisar([n for n in transferidas if n.usuario_notificado_id != request.user.pk])
         return Response(ConversaDetailSerializer(conversa).data)
 
     @action(detail=True, methods=['post'])

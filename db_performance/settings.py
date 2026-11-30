@@ -135,6 +135,7 @@ INSTALLED_APPS = [
     'combustivel',
     'conformidadeLegal',
     'vistorias',
+    'push',
 ]
 
 MIDDLEWARE = [
@@ -342,7 +343,16 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'conformidadeLegal.tasks.enviar_avisos',
         'schedule': crontab(hour=10, minute=15, day_of_week='mon-fri'),
     },
+    # Push no celular: tarefas do Kanban que vencem hoje / venceram ontem — 07:30 de Brasília.
+    'push-kanban-prazos': {
+        'task': 'push.tasks.kanban_prazos_do_dia',
+        'schedule': crontab(hour=10, minute=30),
+    },
 }
+
+# Push no celular (FCM): conta de serviço do projeto Firebase. Sem o arquivo, o envio
+# vira no-op com log (push/servico.py). privado/ está fora do git.
+FIREBASE_CREDENCIAIS = os.environ.get('FIREBASE_CREDENCIAIS', str(BASE_DIR / 'privado' / 'firebase-conta-servico.json'))
 
 CSRF_TRUSTED_ORIGINS = ["https://managerdb.com.br"]
 

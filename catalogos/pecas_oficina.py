@@ -1009,6 +1009,8 @@ def _notificar(usuarios, sol: SolicitacaoPecas, tipo: str, mensagem: str) -> Non
         return
     criadas = NotificacaoPecas.objects.bulk_create(
         [NotificacaoPecas(usuario_id=uid, solicitacao=sol, tipo=tipo, mensagem=mensagem[:300]) for uid in alvos])
+    from push.servico import avisar
+    avisar(criadas)
     if getattr(settings, 'PECAS_WHATSAPP_TEMPLATE', ''):
         ids = [n.id for n in criadas if n.id]
         if not ids:  # bulk_create sem id (alguns bancos): busca as recém-criadas

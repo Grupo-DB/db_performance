@@ -141,6 +141,10 @@ def avisar(pendentes, simular=False):
     )
     assunto = f'[Experiência] {len(pendentes)} vencimento(s) — {titulo.split(": ", 1)[1]}'
     _enviar(assunto, corpo_txt, corpo_html, emails)
+    from push.servico import enviar as enviar_push
+    enviar_push(User.objects.filter(groups__name=GRUPO_AVISO, is_active=True).distinct(),
+                titulo, f'{len(pendentes)} colaborador(es) para avaliar e decidir.',
+                url='/avaliacoes/acompanhamento-experiencia', tag='experiencia', sincrono=True)
 
     destino = ', '.join(emails)
     for p in pendentes:

@@ -668,6 +668,8 @@ def _notificar_membros(conversa, fila, tipo, texto_preview):
     ]
     if notificacoes:
         WhatsAppNotificacao.objects.bulk_create(notificacoes)
+        from push.servico import avisar
+        avisar(notificacoes)
 
 
 def _resolver_por_opcao_ou_palavra_chave(texto: str, filas):

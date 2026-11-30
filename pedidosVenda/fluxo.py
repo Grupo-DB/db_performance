@@ -72,10 +72,12 @@ def _link(pedido) -> str:
 
 def _notificar(pedido, usuarios, tipo, mensagem, whatsapp=True):
     usuarios = [u for u in {u.pk: u for u in usuarios if u}.values()]
-    PedidoVendaNotificacao.objects.bulk_create([
+    criadas = PedidoVendaNotificacao.objects.bulk_create([
         PedidoVendaNotificacao(pedido=pedido, usuario_notificado=u, tipo=tipo, mensagem=mensagem)
         for u in usuarios
     ])
+    from push.servico import avisar
+    avisar(criadas)
     if not whatsapp:
         return
     telefones = list(

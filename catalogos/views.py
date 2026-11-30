@@ -301,6 +301,8 @@ def _notificar_compras(pedido, tipo, mensagem):
         for u in staff
     ]
     PedidoNotificacao.objects.bulk_create(notificacoes)
+    from push.servico import avisar
+    avisar(notificacoes)
 
 
 _EMAIL_COMPRAS = ['suprimentos@grupodb.com.br']

@@ -362,6 +362,9 @@ def _notificar_nova_mensagem(conversa: Conversa, preview: str):
     ]
     if notificacoes:
         WhatsAppNotificacao.objects.bulk_create(notificacoes)
+        # sincrono: roda no worker do Celery, e o push é o que acorda o atendente.
+        from push.servico import avisar
+        avisar(notificacoes, sincrono=True)
 
 
 # A Meta devolve este código quando não consegue entregar a mensagem ao
