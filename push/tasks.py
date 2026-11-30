@@ -38,3 +38,8 @@ def kanban_prazos_do_dia():
         servico.enviar([uid], 'Tarefas: ' + ', '.join(partes), corpo, url='/avaliacoes/welcome',
                        tag=f'kanban-dia-{hoje:%Y%m%d}', sincrono=True)
     return len(por_usuario)
+
+
+# Celery só descobre tasks.py: as rotinas de outros módulos do app entram registradas por aqui.
+from . import avisos_suprimentos  # noqa: E402,F401
+from . import avisos_comercial  # noqa: E402,F401

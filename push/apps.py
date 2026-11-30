@@ -8,3 +8,5 @@ class PushConfig(AppConfig):
 
     def ready(self):
         from . import sinais  # noqa: F401 — liga os receivers das fontes que gravam com .create()
+        from . import sinais_pessoas  # noqa: F401 — feedback, vaga, uniforme
+        from . import sinais_unidb  # noqa: F401

@@ -12,5 +12,12 @@ def classificar_formulario_desligamento(self, formulario_id: int):
     from .views import aplicar_classificacao
     from .models import FormularioDesligamento
     f = FormularioDesligamento.objects.filter(pk=formulario_id).first()
-    if f and not f.classificacao_revisada and not aplicar_classificacao(f):
+    if not f or f.classificacao_revisada:
+        return
+    if not aplicar_classificacao(f):
         raise self.retry(countdown=60)
+    try:
+        from push.avisos_pessoas import desligamento_classificado
+        desligamento_classificado(f)
+    except Exception:  # noqa: BLE001 — push é complemento
+        logger.exception('push: desligamento %s', formulario_id)

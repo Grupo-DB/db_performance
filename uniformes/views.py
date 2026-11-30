@@ -105,7 +105,12 @@ class PedidoViewSet(viewsets.ModelViewSet):
         qs = pedido.itens.filter(entregue=False)
         if ids:
             qs = qs.filter(id__in=ids)
-        qs.update(entregue=True, entregue_em=timezone.localdate())
+        entregues = qs.update(entregue=True, entregue_em=timezone.localdate())
+        try:
+            from push.avisos_pessoas import uniforme_entregue
+            uniforme_entregue(pedido, entregues)
+        except Exception:  # noqa: BLE001 — push é complemento; a entrega já foi gravada
+            pass
         return Response(self.get_serializer(self.get_queryset().get(pk=pedido.pk)).data)
 
 

@@ -185,6 +185,8 @@ class MatriculaViewSet(viewsets.ModelViewSet):
         novas = [Matricula(turma=turma, aluno=aluno, data_matricula=data_matricula)
                  for aluno in alunos if aluno.id not in ja_matriculados]
         Matricula.objects.bulk_create(novas)
+        from push.avisos_unidb import avisar_matriculas
+        avisar_matriculas(novas)
         return Response({
             'criadas': len(novas),
             'ignoradas': len(alunos) - len(novas),

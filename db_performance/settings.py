@@ -348,6 +348,42 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'push.tasks.kanban_prazos_do_dia',
         'schedule': crontab(hour=10, minute=30),
     },
+    # Push — Pessoas: avaliações pendentes, segunda 08:00 de Brasília.
+    'push-avaliacoes-pendentes': {
+        'task': 'push.avisos_pessoas.avaliacoes_pendentes_semanal',
+        'schedule': crontab(hour=11, minute=0, day_of_week='mon'),
+    },
+    # Push — Suprimentos (só avisa o que ENTROU no estado; EstadoAviso guarda o resto).
+    'push-estoque-abaixo-minimo': {
+        'task': 'push.avisos_suprimentos.estoque_abaixo_minimo',
+        'schedule': crontab(hour=10, minute=0),
+    },
+    'push-insumos-criticos': {
+        'task': 'push.avisos_suprimentos.insumos_criticos',
+        'schedule': crontab(hour=10, minute=5),
+    },
+    'push-compras-atrasadas': {
+        'task': 'push.avisos_suprimentos.compras_atrasadas',
+        'schedule': crontab(hour=10, minute=10, day_of_week='mon-fri'),
+    },
+    # Push — UniDB: turmas que começam amanhã, 17:00 de Brasília.
+    'push-unidb-turmas-amanha': {
+        'task': 'push.avisos_unidb.turmas_de_amanha',
+        'schedule': crontab(hour=20, minute=0),
+    },
+    # Push — Comercial: resumo do vendedor 18:00, BI 18:30 (dias úteis); inativos segunda 08:00.
+    'push-resumo-vendedores': {
+        'task': 'push.avisos_comercial.resumo_diario_vendedores',
+        'schedule': crontab(hour=21, minute=0, day_of_week='mon-fri'),
+    },
+    'push-bi-fechamento': {
+        'task': 'push.avisos_comercial.bi_fechamento_dia',
+        'schedule': crontab(hour=21, minute=30, day_of_week='mon-fri'),
+    },
+    'push-inativos-semanal': {
+        'task': 'push.avisos_comercial.inativos_semanal',
+        'schedule': crontab(hour=11, minute=0, day_of_week='mon'),
+    },
 }
 
 # Push no celular (FCM): conta de serviço do projeto Firebase. Sem o arquivo, o envio
