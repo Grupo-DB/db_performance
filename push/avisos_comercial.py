@@ -72,6 +72,11 @@ def _sem_regiao(s: str) -> str:
     return re.sub(r'\s*\(.*\)\s*$', '', s).strip()
 
 
+# Preposições não identificam ninguém: "… DOS SANTOS" casava o Thailler com a carteira
+# "DARCILEI DOS SANTOS" (30/11/2026) pela regra das duas últimas palavras.
+PARTICULAS = {'DA', 'DE', 'DO', 'DAS', 'DOS', 'E'}
+
+
 def _casa(chave: str, nome_colaborador: str) -> bool:
     """Regras de `filtrarMeusDados` (acompanhamento.ts), na mesma ordem."""
     nome = normalizar(nome_colaborador)
@@ -79,7 +84,11 @@ def _casa(chave: str, nome_colaborador: str) -> bool:
         return False
     palavras = nome.split(' ')
     primeiras = ' '.join(palavras[:2])
+    if len(palavras) >= 3 and palavras[1] in PARTICULAS:
+        primeiras = ' '.join(palavras[:3])  # "JOSE DA SILVA" não casa com "JOSE DA ROSA"
     ultimas2 = ' '.join(palavras[-2:]) if len(palavras) >= 2 else ''
+    if any(p in PARTICULAS for p in palavras[-2:]):
+        ultimas2 = ''  # "DOS SANTOS" sozinho não é sobrenome suficiente
     primeiro, ultimo = palavras[0], palavras[-1]
     cn = normalizar(chave)
     if cn == nome:

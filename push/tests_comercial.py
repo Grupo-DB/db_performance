@@ -197,3 +197,18 @@ class BiTests(TestCase):
                 mock.patch.object(servico, '_enviar_agora') as envio:
             self.assertEqual(ac.bi_fechamento_dia(hoje=HOJE), {'erro': 'sga'})
         envio.assert_not_called()
+
+
+class CasamentoParticulasTests(__import__('django').test.SimpleTestCase):
+    def test_dos_santos_nao_casa_outra_pessoa(self):
+        from push.avisos_comercial import _casa
+        self.assertFalse(_casa('DARCILEI DOS SANTOS', 'Thailler Rodrigues dos Santos'))
+        self.assertFalse(_casa('JOSE DA ROSA', 'José da Silva'))
+
+    def test_regras_que_ja_casavam_continuam(self):
+        from push.avisos_comercial import _casa
+        self.assertTrue(_casa('DARCILEI DOS SANTOS', 'Darcilei dos Santos'))
+        self.assertTrue(_casa('JONATHAN S BUENO (LITORAL)', 'Jonathan Soares Bueno'))
+        self.assertTrue(_casa('VERGILINO ANTONIO DUTRA', 'Virgilino Antonio Dutra'))
+        self.assertTrue(_casa('RODRIGO CHAVES CRUZ (FRONTEIRA)', 'Rodrigo Chaves Cruz'))
+        self.assertTrue(_casa('DANIEL M MOREIRA (METROPOLITANA 1)', 'Daniel Marques Moreira'))
