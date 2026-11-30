@@ -10,6 +10,7 @@ Além do CRUD, três coisas que a planilha fazia com fórmula e aqui é consulta
 """
 from datetime import date, timedelta
 
+from django.db import transaction
 from django.db.models import Count, Q, Sum
 from rest_framework import status as http_status, viewsets
 from rest_framework.decorators import action, api_view
@@ -120,6 +121,52 @@ class TurmaViewSet(viewsets.ModelViewSet):
             matricula.save(update_fields=['presente', 'situacao'])
             atualizadas += 1
         return Response({'atualizadas': atualizadas})
+
+    @action(detail=True, methods=['post'])
+    def clonar(self, request, pk=None):
+        """
+        Copia a turma para outra data: `{"data": "AAAA-MM-DD"}`.
+
+        É o mesmo treinamento repetido (mesmo curso, código, instrutor, horas e alunos);
+        muda só a data. Data final e vencimento andam o mesmo tanto que a inicial, para
+        não sair turma terminando antes de começar. As matrículas nascem sem chamada.
+        """
+        origem = self.get_object()
+        nova_data = _data(request.data.get('data'))
+        if not nova_data:
+            return Response({'error': 'Informe a data da nova turma.'},
+                            status=http_status.HTTP_400_BAD_REQUEST)
+
+        delta = (nova_data - origem.data_inicial) if origem.data_inicial else None
+
+        def deslocar(valor):
+            if not valor:
+                return None
+            return valor + delta if delta is not None else None
+
+        with transaction.atomic():
+            nova = Turma.objects.create(
+                curso=origem.curso,
+                codigo=origem.codigo,
+                codigo_modulo=origem.codigo_modulo,
+                modulo=origem.modulo,
+                instrutor=origem.instrutor,
+                data_inicial=nova_data,
+                data_final=deslocar(origem.data_final) or (nova_data if origem.data_final else None),
+                horas_aula=origem.horas_aula,
+                carga=origem.carga,
+                vagas=origem.vagas,
+                data_vencimento=deslocar(origem.data_vencimento),
+                status='ATIVO',
+                observacao=origem.observacao,
+            )
+            Matricula.objects.bulk_create([
+                Matricula(turma=nova, aluno_id=m.aluno_id, data_matricula=date.today())
+                for m in origem.matriculas.all()
+            ])
+
+        nova = self.get_queryset().get(pk=nova.pk)
+        return Response(TurmaSerializer(nova).data, status=http_status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['get'], url_path='analise-avaliacoes')
     def analise_avaliacoes(self, request, pk=None):

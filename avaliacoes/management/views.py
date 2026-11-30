@@ -578,7 +578,29 @@ class AvaliadorViewSet(viewsets.ModelViewSet):
         avaliador.avaliados.remove(avaliado)
         serializer = AvaliadorSerializer(avaliador)
         return Response(serializer.data, status=status.HTTP_200_OK)
-    
+
+    @action(detail=True, methods=['post'], url_path='remove_avaliados')
+    def remove_avaliados(self, request, pk=None):
+        """
+        Remove vários avaliados de uma vez. `{"avaliado_ids": [1, 2]}` tira só esses
+        (a tela manda os que estão no filtro); sem a lista, tira todos do avaliador.
+        Ids que não estão associados são ignorados.
+        """
+        avaliador = self.get_object()
+        ids = request.data.get('avaliado_ids')
+        if ids is None:
+            removidos = avaliador.avaliados.count()
+            avaliador.avaliados.clear()
+        else:
+            if not isinstance(ids, list):
+                return Response({'error': 'avaliado_ids deve ser uma lista.'}, status=status.HTTP_400_BAD_REQUEST)
+            alvo = list(avaliador.avaliados.filter(pk__in=ids))
+            removidos = len(alvo)
+            avaliador.avaliados.remove(*alvo)
+        dados = AvaliadorSerializer(avaliador).data
+        dados['removidos'] = removidos
+        return Response(dados, status=status.HTTP_200_OK)
+
 @permission_classes([IsInGroup])    
 class EmpresaViewSet(viewsets.ModelViewSet):
     queryset = Empresa.objects.all()

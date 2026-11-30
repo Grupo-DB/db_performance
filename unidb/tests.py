@@ -74,3 +74,29 @@ class ConviteAvaliacaoTests(APITestCase):
         self.assertEqual(self.client.get('/unidb/avaliacao/convites/').status_code, 401)
         self.client.force_authenticate(User.objects.create_user('outro', password='x'))
         self.assertEqual(self.client.post('/unidb/avaliacao/convites/', {'turma': self.turma.id}, format='json').status_code, 403)
+
+
+class ClonarTurmaTests(APITestCase):
+    def test_clona_com_alunos_e_muda_so_a_data(self):
+        from .models import Aluno, Matricula
+        user = User.objects.create_user('rh2', password='x')
+        user.groups.add(Group.objects.create(name='RHGestor'))
+        curso = Curso.objects.create(nome='Resíduos')
+        t = Turma.objects.create(curso=curso, codigo='583', instrutor='Everton',
+                                 data_inicial=date(2026, 2, 23), data_final=date(2026, 2, 24),
+                                 horas_aula=1)
+        for i in range(3):
+            a = Aluno.objects.create(matricula=f'1{i}', nome=f'Aluno {i}')
+            Matricula.objects.create(turma=t, aluno=a, presente=True, situacao='CONCLUIDO')
+        self.client.force_authenticate(user)
+        self.assertEqual(self.client.post(f'/unidb/turma/{t.id}/clonar/', {}, format='json').status_code, 400)
+        r = self.client.post(f'/unidb/turma/{t.id}/clonar/', {'data': '2026-12-10'}, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        nova = Turma.objects.get(pk=r.data['id'])
+        self.assertNotEqual(nova.id, t.id)
+        self.assertEqual((nova.codigo, nova.instrutor, nova.data_inicial, nova.data_final),
+                         ('583', 'Everton', date(2026, 12, 10), date(2026, 12, 11)))
+        self.assertEqual(r.data['total_matriculados'], 3)
+        self.assertFalse(nova.matriculas.exclude(presente=None).exists())
+        self.assertEqual(set(nova.matriculas.values_list('situacao', flat=True)), {'MATRICULADO'})
+        self.assertEqual(t.matriculas.filter(presente=True).count(), 3)
