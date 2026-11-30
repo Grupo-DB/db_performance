@@ -1,7 +1,7 @@
 from django.contrib import admin, messages
 
 from . import servico
-from .models import DispositivoPush
+from .models import DispositivoPush, VersaoApp
 
 
 @admin.register(DispositivoPush)
@@ -23,3 +23,9 @@ class DispositivoPushAdmin(admin.ModelAdmin):
                                         'Se você está vendo isto, o push do DB Manager funciona.', '', 'teste')
         self.message_user(request, f'{aceitos} aparelho(s) aceitaram o push.',
                           messages.SUCCESS if aceitos else messages.WARNING)
+
+
+@admin.register(VersaoApp)
+class VersaoAppAdmin(admin.ModelAdmin):
+    list_display = ('plataforma', 'ultima', 'minima', 'url_loja', 'atualizado_em')
+    list_editable = ('ultima', 'minima')

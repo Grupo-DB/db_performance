@@ -49,3 +49,33 @@ class EstadoAviso(models.Model):
 
     def __str__(self):
         return self.chave
+
+
+class VersaoApp(models.Model):
+    """
+    Versão do app nas lojas (30/11/2026). O app consulta ao abrir (`GET /api/push/versao-app/`):
+    - abaixo de `minima`: janela que não fecha, só "Atualizar" — para quando o backend mudou e a
+      versão velha quebraria;
+    - abaixo de `ultima`: aviso com "Depois".
+    Atualizar `ultima` quando a versão sair na loja (não antes: o usuário tocaria em "Atualizar"
+    e a loja ainda não teria nada). Vazio = não avisa.
+    """
+    ANDROID, IOS = 'android', 'ios'
+    PLATAFORMAS = [(ANDROID, 'Android'), (IOS, 'iOS')]
+
+    plataforma = models.CharField(max_length=10, choices=PLATAFORMAS, unique=True)
+    ultima = models.CharField('última versão', max_length=20, blank=True, default='',
+                              help_text='Ex.: 1.2.33. Mostra o aviso com "Depois" para quem está abaixo.')
+    minima = models.CharField('versão mínima', max_length=20, blank=True, default='',
+                              help_text='Abaixo dela o app fica bloqueado até atualizar. Vazio = sem bloqueio.')
+    url_loja = models.CharField('link da loja', max_length=255, blank=True, default='',
+                                help_text='iPhone: itms-beta:// abre o TestFlight. Android: vazio usa a Play.')
+    mensagem = models.TextField(blank=True, default='', help_text='Opcional: o que mudou, aparece na janela.')
+    atualizado_em = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'versão do app'
+        verbose_name_plural = 'versões do app'
+
+    def __str__(self):
+        return f'{self.get_plataforma_display()} · última {self.ultima or "-"} · mínima {self.minima or "-"}'

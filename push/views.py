@@ -1,10 +1,10 @@
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from . import servico
-from .models import DispositivoPush
+from .models import DispositivoPush, VersaoApp
 
 
 @api_view(['POST'])
@@ -47,3 +47,14 @@ def teste(request):
         [request.user.pk], 'Teste de notificação', 'Se você está vendo isto, o push do DB Manager funciona.',
         '/m/avaliacoes', 'teste')
     return Response({'configurado': servico.configurado(), 'aparelhos': aparelhos, 'aceitos': aceitos})
+
+
+@api_view(['GET'])
+@authentication_classes([])  # JWT vencido no cabeçalho daria 401 mesmo com AllowAny
+@permission_classes([AllowAny])
+def versao_app(request):
+    """Última e mínima versão por plataforma. Público: a tela de login também precisa barrar."""
+    return Response({
+        v.plataforma: {'ultima': v.ultima, 'minima': v.minima, 'url': v.url_loja, 'mensagem': v.mensagem}
+        for v in VersaoApp.objects.all()
+    })

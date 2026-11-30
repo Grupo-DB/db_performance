@@ -147,3 +147,14 @@ def _coluna():
     quadro = criar(KanbanBoard, **({campo_dono: dono} if campo_dono else {}))
     campo_q = next(f.name for f in KanbanColumn._meta.fields if f.is_relation and f.related_model is KanbanBoard)
     return criar(KanbanColumn, **{campo_q: quadro})
+
+
+class VersaoAppTests(TestCase):
+    def test_publico_mesmo_com_token_vencido(self):
+        from .models import VersaoApp
+        VersaoApp.objects.create(plataforma='android', ultima='1.2.32', minima='1.2.30')
+        VersaoApp.objects.create(plataforma='ios', ultima='1.2.32', url_loja='itms-beta://')
+        r = self.client.get('/push/versao-app/', HTTP_AUTHORIZATION='Bearer token-vencido')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()['android']['minima'], '1.2.30')
+        self.assertEqual(r.json()['ios']['url'], 'itms-beta://')
