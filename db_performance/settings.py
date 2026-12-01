@@ -137,6 +137,7 @@ INSTALLED_APPS = [
     'vistorias',
     'push',
     'inicio',
+    'biProducao',
 ]
 
 MIDDLEWARE = [
@@ -341,6 +342,12 @@ CELERY_TIMEZONE = 'UTC'
 
 # Tarefas periódicas definidas em código (o beat da VM roda sem agendador de banco).
 CELERY_BEAT_SCHEDULE = {
+    # BI Produção: a view dbCALCARIO (estoque calculado do calcário) leva ~80 s; recalcula de hora
+    # em hora das 06h às 20h de Brasília para a aba Estoque abrir sem esperar (cache de 2 h).
+    'bi-producao-estoque-calc': {
+        'task': 'biProducao.tasks.calcular_estoque_calc',
+        'schedule': crontab(hour='9-23', minute=5),
+    },
     # Conformidade Legal: coleta dos diários oficiais e triagem por IA — 07:30 e 13:30 de
     # Brasília (o CELERY_TIMEZONE é UTC). A 2ª passada pega a 2ª edição e as extras.
     'conformidade-monitorar-diarios': {
