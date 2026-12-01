@@ -241,8 +241,19 @@ def _serie(d: pd.DataFrame, m: Medidas, desde: date, ate: date) -> dict:
     return {'escala': 'dia' if diario else 'mes', 'pontos': pontos}
 
 
-def _opcoes(d: pd.DataFrame) -> dict[str, list[str]]:
-    return {k: sorted(x for x in d[c].dropna().unique() if x and x != '—') for k, c in FILTROS.items()}
+def opcoes_cascata(d: pd.DataFrame, mapa: dict[str, str], filtros: dict[str, list[str]] | None) -> dict[str, list[str]]:
+    """Opções em cascata (01/12/2026), como no BI Comercial: cada filtro mostra só o que existe com os OUTROS
+    filtros escolhidos (fábrica → etapas dela → equipamentos delas), sem se restringir a si mesmo — dá para marcar
+    mais de um. O que já está marcado fica na lista."""
+    filtros = {k: v for k, v in (filtros or {}).items() if v and k in mapa}
+    saida = {}
+    for k, c in mapa.items():
+        base = d
+        for o, vals in filtros.items():
+            if o != k:
+                base = base[base[mapa[o]].isin(vals)]
+        saida[k] = sorted({x for x in base[c].dropna().unique() if x and x != '—'} | set(filtros.get(k, [])))
+    return saida
 
 
 def painel(desde: date | None = None, ate: date | None = None, filtros: dict[str, list[str]] | None = None,
@@ -300,7 +311,7 @@ def painel(desde: date | None = None, ate: date | None = None, filtros: dict[str
         'periodo': {'desde': desde.isoformat(), 'ate': ate.isoformat()},
         'comparacao': {'desde': ant_ini.isoformat(), 'ate': ant_fim.isoformat()},
         'especie': especie,
-        'opcoes': _opcoes(atual),
+        'opcoes': opcoes_cascata(atual, FILTROS, filtros),
         'totais': m.calcular(d) if len(d) else None,
         'anterior': m.calcular(d_ant) if len(d_ant) else None,
         'serie': _serie(d, m, desde, ate),

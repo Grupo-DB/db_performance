@@ -23,7 +23,7 @@ from datetime import date, timedelta
 import pandas as pd
 from django.core.cache import cache
 
-from .producao import CACHE_SEG, _ler as _ler_periodo, _r, _sql, _txt, periodo
+from .producao import CACHE_SEG, _ler as _ler_periodo, _r, _sql, _txt, opcoes_cascata, periodo
 
 logger = logging.getLogger(__name__)
 
@@ -151,9 +151,11 @@ def painel(desde: date | None = None, ate: date | None = None, filtros: dict | N
     if calc is not None:
         pos = pd.concat([pos, calc[calc['DATA'] <= pd.Timestamp(ate)]], ignore_index=True)
     pos = pos[pos['ESTOQUE_CODIGO'].isin(validos)]
-    pos = _filtrar(_rotular(pos, itens, fabricas, especie), filtros)
+    pos_todos = _rotular(pos, itens, fabricas, especie)
+    pos = _filtrar(pos_todos, filtros)
     fl = _ler_fluxos(desde, ate)
-    prod = _filtrar(_rotular(fl['producao'][fl['producao']['ESTOQUE_CODIGO'].isin(validos)], itens, fabricas, especie), filtros)
+    prod_todos = _rotular(fl['producao'][fl['producao']['ESTOQUE_CODIGO'].isin(validos)], itens, fabricas, especie)
+    prod = _filtrar(prod_todos, filtros)
     ven = _filtrar(_rotular(fl['vendas'][fl['vendas']['ESTOQUE_CODIGO'].isin(validos)], itens, fabricas, especie), filtros)
     tr = _filtrar(_rotular(fl['transf'][fl['transf']['ESTOQUE_CODIGO'].isin(validos)], itens, fabricas, especie), filtros)
 
@@ -202,12 +204,14 @@ def painel(desde: date | None = None, ate: date | None = None, filtros: dict | N
              for i, k in enumerate(rotulos)]
 
     tot = tab.sum()
-    opcoes_base = pd.concat([pos[['UNIDADE', 'FABRICA', 'PRODUTO']], prod[['UNIDADE', 'FABRICA', 'PRODUTO']]])
+    # Opções sobre os dados SEM filtro, em cascata: antes saíam dos já filtrados e a lista de fábricas encolhia
+    # para a escolhida, sem dar para marcar outra.
+    opcoes_base = pd.concat([pos_todos[['UNIDADE', 'FABRICA', 'PRODUTO']], prod_todos[['UNIDADE', 'FABRICA', 'PRODUTO']]])
     return {
         'periodo': {'desde': desde.isoformat(), 'ate': ate.isoformat()},
         'especie': especie,
         'calculando': calc is None,
-        'opcoes': {k: sorted(x for x in opcoes_base[c].dropna().unique() if x) for k, c in FILTROS.items()},
+        'opcoes': opcoes_cascata(opcoes_base, FILTROS, filtros),
         'totais': {c: _r(tot.get(c, 0.0)) for c in colunas},
         'fabricas': fabricas_out,
         'serie': {'escala': 'dia' if diario else 'mes', 'pontos': serie},

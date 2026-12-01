@@ -88,3 +88,15 @@ class AcessoTests(TestCase):
             r = c.get('/bi/producao/?desde=2026-11-01&ate=2026-11-30')
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.data['totais']['volume'], 400.0)
+
+
+class OpcoesCascataProducaoTests(TestCase):
+    def test_fabrica_restringe_equipamento(self):
+        import pandas as pd
+        from biProducao.producao import FILTROS, opcoes_cascata
+        df = pd.DataFrame({c: ['u'] * 3 for c in FILTROS.values()})
+        df['PLANTA'] = ['CPV › FCM', 'CPV › FCM', 'ATM › FCB2']
+        df['EQUIPAMENTO'] = ['MG-01', 'MG-02', 'EE-03']
+        op = opcoes_cascata(df, FILTROS, {'planta': ['CPV › FCM']})
+        self.assertEqual(op['equipamento'], ['MG-01', 'MG-02'])
+        self.assertEqual(op['planta'], ['ATM › FCB2', 'CPV › FCM'])

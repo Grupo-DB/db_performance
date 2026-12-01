@@ -176,11 +176,20 @@ def _linha(r, **extra) -> dict:
             'carregamento_t': _r(r.CARR_T, 3), 'carregamento_un': _r(r.CARR_U, 3), 'ticket': _ticket(r.VALOR, r.TN)}
 
 
-def opcoes(df: pd.DataFrame, mapa: dict[str, str] = FILTROS) -> dict[str, list[str]]:
-    return {k: sorted(v for v in df[c].dropna().unique().tolist() if v) for k, c in mapa.items()}
+def opcoes(df: pd.DataFrame, mapa: dict[str, str] = FILTROS, filtros: dict[str, list[str]] | None = None) -> dict[str, list[str]]:
+    """Opções de cada filtro, em cascata (01/12/2026): as de um filtro respeitam os OUTROS filtros escolhidos
+    (segmento Industrial → grupo de gestão só Cal Industrial e Cal Sucro), mas não o próprio — dá para marcar
+    mais de um valor. O que já está marcado continua na lista mesmo que os outros filtros o excluam."""
+    filtros = {k: v for k, v in (filtros or {}).items() if v and k in mapa}
+    saida = {}
+    for k, c in mapa.items():
+        base = filtrar(df, {o: v for o, v in filtros.items() if o != k}, mapa) if filtros else df
+        valores = {v for v in base[c].dropna().unique().tolist() if v} | set(filtros.get(k, []))
+        saida[k] = sorted(valores)
+    return saida
 
 
-def montar(df: pd.DataFrame, todos: pd.DataFrame, desde: date, ate: date) -> dict:
+def montar(df: pd.DataFrame, todos: pd.DataFrame, desde: date, ate: date, filtros: dict[str, list[str]] | None = None) -> dict:
     """`df` já filtrado; `todos` = o período inteiro (opções dos filtros)."""
     tot = _soma(df.assign(_=1), ['_'])
     t = tot.iloc[0] if len(tot) else None
@@ -212,9 +221,9 @@ def montar(df: pd.DataFrame, todos: pd.DataFrame, desde: date, ate: date) -> dic
         'produtos': produtos,
         'segmentos': segmentos,
         'grupos': grupos,
-        'opcoes': (op := opcoes(todos)),
-        # Seleção inicial dos filtros, como o BI abre (o front aplica na 1ª carga).
-        'padroes': {'natureza': naturezas_padrao(op['natureza'])},
+        'opcoes': opcoes(todos, FILTROS, filtros),
+        # Seleção inicial dos filtros, como o BI abre (o front aplica na 1ª carga): sobre todas as naturezas.
+        'padroes': {'natureza': naturezas_padrao(sorted(v for v in todos.NATUREZA.dropna().unique().tolist() if v))},
         'ultima_nota': df.DATA.max().date().isoformat() if len(df) else None,
     }
 
@@ -222,7 +231,7 @@ def montar(df: pd.DataFrame, todos: pd.DataFrame, desde: date, ate: date) -> dic
 def painel(desde: date | None = None, ate: date | None = None, filtros: dict[str, list[str]] | None = None) -> dict:
     desde, ate = periodo(desde, ate)
     todos = ler_faturamento(desde, ate)
-    return montar(filtrar(todos, filtros or {}), todos, desde, ate)
+    return montar(filtrar(todos, filtros or {}), todos, desde, ate, filtros)
 
 
 # ── Mês a mês: cada dia do mês (25/11/2026) ────────────────────────────────
@@ -372,7 +381,7 @@ def ler_saldo() -> pd.DataFrame:
     return df
 
 
-def montar_saldo(df: pd.DataFrame, todos: pd.DataFrame) -> dict:
+def montar_saldo(df: pd.DataFrame, todos: pd.DataFrame, filtros: dict[str, list[str]] | None = None) -> dict:
     """Produto › cliente, como a matriz do BI, com os pedidos de cada linha."""
     # Estoque é por produto × filial (repete em cada item de pedido): conta uma vez.
     est = df.drop_duplicates(['PRODUTO_COD', 'FILIAL']).groupby('PRODUTO_COD').ESTOQUE.sum(min_count=1)
@@ -395,7 +404,7 @@ def montar_saldo(df: pd.DataFrame, todos: pd.DataFrame) -> dict:
                    'cancelado_t': _r(df.CANC_T.sum(), 3), 'saldo_t': _r(df.SALDO_T.sum(), 3),
                    'pedidos': int(df.PEDIDO.nunique()), 'clientes': int(df.CLIENTE.nunique())},
         'linhas': linhas,
-        'opcoes': opcoes(todos, FILTROS_SALDO),
+        'opcoes': opcoes(todos, FILTROS_SALDO, filtros),
     }
 
 
@@ -407,4 +416,4 @@ def saldo(filtros: dict[str, list[str]] | None = None, desde: date | None = None
         df = df[df.DATA >= pd.Timestamp(desde)]
     if ate:
         df = df[df.DATA <= pd.Timestamp(ate)]
-    return montar_saldo(df, todos)
+    return montar_saldo(df, todos, filtros)

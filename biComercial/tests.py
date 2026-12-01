@@ -59,3 +59,23 @@ class MesDiarioTests(TestCase):
             self.assertEqual((len(d['notas']), d['notas'][0]['cidade'], d['totais']['valor']), (1, 'X-RS', 300.0))
         with self.assertRaises(ValueError):
             bi.mes_diario('2026-13', {})
+
+
+class OpcoesCascataTests(TestCase):
+    """Filtros em cascata (01/12/2026): cada filtro respeita os outros, não a si mesmo."""
+
+    def test_cascata(self):
+        import pandas as pd
+        from biComercial.comercial import FILTROS, opcoes
+        df = pd.DataFrame({c: ['x'] * 3 for c in FILTROS.values()})
+        df['SEGMENTO'] = ['Industrial', 'Industrial', 'Agronegocio']
+        df['GRUPO_GESTAO'] = ['Cal Industrial', 'Cal Sucro', 'Calcario']
+        df['PRODUTO'] = ['A', 'B', 'C']
+        op = opcoes(df, FILTROS, {'segmento': ['Industrial']})
+        self.assertEqual(op['grupo'], ['Cal Industrial', 'Cal Sucro'])
+        self.assertEqual(op['produto'], ['A', 'B'])
+        self.assertEqual(op['segmento'], ['Agronegocio', 'Industrial'])  # o próprio filtro não se restringe
+        # marcado que os outros excluem continua na lista
+        op = opcoes(df, FILTROS, {'segmento': ['Agronegocio'], 'produto': ['A']})
+        self.assertEqual(op['produto'], ['A', 'C'])
+        self.assertEqual(op['grupo'], [])
