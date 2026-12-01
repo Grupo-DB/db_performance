@@ -237,8 +237,8 @@ def pedido(numero: int) -> dict | None:
 
 def vendas_por_municipio(desde: date, ate: date, repcods=None) -> dict[int, dict]:
     """Toneladas agro e clientes por município IBGE (cidade do cadastro do cliente)."""
-    filtro = f'AND P.PEDREP IN ({_reps(repcods)})' if repcods else ''
-    chave = f'comercialAgro:vendas_mun:{_reps(repcods) if repcods else "todos"}:{desde}:{ate}'
+    filtro = f'AND P.PEDREP IN ({_reps(repcods)})' if repcods is not None else ''
+    chave = f'comercialAgro:vendas_mun:{_reps(repcods) if repcods is not None else "todos"}:{desde}:{ate}'
     v = cache.get(chave)
     if v is None:
         linhas = base._rows(f"""
@@ -264,7 +264,7 @@ def vendas_por_cliente(clientes: list[int], desde: date, ate: date, repcods=None
     cods = sorted({int(c) for c in clientes if c})
     if not cods:
         return {}
-    filtro = f'AND P.PEDREP IN ({_reps(repcods)})' if repcods else ''
+    filtro = f'AND P.PEDREP IN ({_reps(repcods)})' if repcods is not None else ''
     linhas = base._rows(f"""
         SELECT P.PEDCLI cliente, MAX(CI.CIDCODIBGE) ibge, SUM({_TONS}) toneladas
         FROM PEDIDO P
@@ -281,8 +281,8 @@ def vendas_por_cliente(clientes: list[int], desde: date, ate: date, repcods=None
 
 def vendas_mensais(desde: date, ate: date, repcods=None) -> list[dict]:
     """Toneladas agro por mês (para a sazonalidade da projeção)."""
-    filtro = f'AND P.PEDREP IN ({_reps(repcods)})' if repcods else ''
-    chave = f'comercialAgro:vendas_mes:{_reps(repcods) if repcods else "todos"}:{desde}:{ate}'
+    filtro = f'AND P.PEDREP IN ({_reps(repcods)})' if repcods is not None else ''
+    chave = f'comercialAgro:vendas_mes:{_reps(repcods) if repcods is not None else "todos"}:{desde}:{ate}'
     v = cache.get(chave)
     if v is None:
         linhas = base._rows(f"""
@@ -301,7 +301,7 @@ def vendas_mensais(desde: date, ate: date, repcods=None) -> list[dict]:
 
 def clientes_do_municipio(ibge: int, desde: date, ate: date, repcods=None) -> list[dict]:
     """Quem comprou produto agro no município (cidade do cadastro do cliente) no período."""
-    filtro = f'AND P.PEDREP IN ({_reps(repcods)})' if repcods else ''
+    filtro = f'AND P.PEDREP IN ({_reps(repcods)})' if repcods is not None else ''
     linhas = base._limpar(base._rows(f"""
         SELECT C.CLICOD cliente, C.CLINOME nome, R.REPNOME vendedor, COUNT(DISTINCT P.PEDNUM) pedidos,
                SUM({_TONS}) toneladas, SUM(I.IPEDQUANT * I.IPEDUNIT) valor, MAX(CAST(P.PEDDATA AS DATE)) ultima
