@@ -42,12 +42,13 @@ def _d(v: date) -> str:
 
 def produtos(filial: int = 0, cliente: int | None = None) -> list[dict]:
     """Produtos agro vendidos em tonelada, com o preço padrão (tabela do SGA) na unidade."""
-    itens = [p for p in base.catalogo(filial, cliente)
-             if p.get('grupo_cod') in regras.GRUPOS_AGRO and (p.get('unidade') or '').upper() in ('TN', 'TON', 'T')]
+    catalogo = [p for p in base.catalogo(filial, cliente) if p.get('grupo_cod') in regras.GRUPOS_AGRO]
+    itens = [p for p in catalogo if (p.get('unidade') or '').upper() in ('TN', 'TON', 'T')]
     out = [{'cod': p['cod'], 'descricao': p['descricao'], 'unidade': p['unidade'],
             'preco_padrao': float(p['preco_tabela']), 'preco_cliente': p['preco_cliente']} for p in itens]
-    tem = {p['cod'] for p in out}
-    out += [p for p in _sem_tabela() if p['cod'] not in tem]
+    # Só o que NÃO tem tabela: os sacos de calcário/filler (25 kg) têm preço e ficam fora de propósito.
+    com_tabela = {p['cod'] for p in catalogo}
+    out += [p for p in _sem_tabela() if p['cod'] not in com_tabela]
     return out
 
 

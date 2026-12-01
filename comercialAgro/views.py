@@ -17,7 +17,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import erp_agro, regras
-from .models import Contato, Cotacao, MetaAgro, Produtor, VendedorAgro
+from .models import Contato, Cotacao, MetaAgro, Produtor, VendedorAgro, nome_usuario
 from .serializers import (ContatoSerializer, CotacaoSerializer, MetaAgroSerializer, ProdutorSerializer,
                           VendedorAgroSerializer)
 
@@ -121,7 +121,7 @@ class EuView(APIView):
             'taxa_mensal': regras.TAXA_MENSAL,
             'aprovar_todas': regras.APROVAR_TODAS,
             'vendedores': [{'id': x.id, 'nome': x.nome, 'carteira': x.carteira}
-                           for x in VendedorAgro.objects.filter(ativo=True).select_related('user')]
+                           for x in VendedorAgro.objects.filter(ativo=True).select_related('user__colaborador')]
             if ve_tudo(request.user) else [],
         })
 
@@ -207,7 +207,7 @@ class ProdutorViewSet(viewsets.ModelViewSet):
     http_method_names = ['get', 'post', 'patch']
 
     def get_queryset(self):
-        qs = Produtor.objects.select_related('vendedor__user')
+        qs = Produtor.objects.select_related('vendedor__user__colaborador')
         q = self.request.query_params.get('q')
         if q:
             qs = qs.filter(Q(nome__icontains=q) | Q(municipio__icontains=q))
@@ -220,8 +220,8 @@ class ProdutorViewSet(viewsets.ModelViewSet):
     def retrieve(self, request, *args, **kwargs):
         p = self.get_object()
         dados = self.get_serializer(p).data
-        dados['contatos'] = ContatoSerializer(p.contatos.select_related('vendedor__user')[:20], many=True).data
-        dados['cotacoes'] = CotacaoSerializer(p.cotacoes.select_related('vendedor__user', 'produtor')[:20], many=True).data
+        dados['contatos'] = ContatoSerializer(p.contatos.select_related('vendedor__user__colaborador')[:20], many=True).data
+        dados['cotacoes'] = CotacaoSerializer(p.cotacoes.select_related('vendedor__user__colaborador', 'produtor')[:20], many=True).data
         dados['historico'] = []
         dados['financeiro'] = None
         dados['sga'] = None
@@ -572,8 +572,8 @@ class FilaView(APIView):
         hoje = timezone.localdate()
         inicio = timezone.make_aware(datetime.combine(hoje, time.min))
         cadastros = (Produtor.objects.filter(cadastro='PROSPECT', cotacoes__status__in=Cotacao.ABERTOS)
-                     .distinct().select_related('vendedor__user').order_by('criado_em'))
-        ajustes = Produtor.objects.exclude(ajuste_cadastro='').select_related('vendedor__user').order_by('ajuste_pedido_em')
+                     .distinct().select_related('vendedor__user__colaborador').order_by('criado_em'))
+        ajustes = Produtor.objects.exclude(ajuste_cadastro='').select_related('vendedor__user__colaborador').order_by('ajuste_pedido_em')
         pedidos = Cotacao.objects.filter(status='APROVADA').select_related('produtor', 'vendedor__user').order_by('aprovada_em')
         divergentes = Cotacao.objects.filter(status='LANCADA', divergente=True).select_related('produtor', 'vendedor__user')
         lancadas_hoje = Cotacao.objects.filter(lancado_em__gte=inicio).count()
@@ -612,12 +612,12 @@ class PainelView(APIView):
         fim = timezone.make_aware(datetime.combine(dom + timedelta(days=1), time.min), tz)
         mes_ini = timezone.make_aware(datetime.combine(ref.replace(day=1), time.min), tz)
 
-        contatos = Contato.objects.filter(data_hora__gte=ini, data_hora__lt=fim).select_related('vendedor__user', 'produtor')
+        contatos = Contato.objects.filter(data_hora__gte=ini, data_hora__lt=fim).select_related('vendedor__user__colaborador', 'produtor')
         por_vend: dict[str, int] = {}
         for c in contatos:
             nome = c.vendedor.nome if c.vendedor else 'Sem vendedor'
             por_vend[nome] = por_vend.get(nome, 0) + 1
-        for v in VendedorAgro.objects.filter(ativo=True).select_related('user'):
+        for v in VendedorAgro.objects.filter(ativo=True).select_related('user__colaborador'):
             por_vend.setdefault(v.nome, 0)
 
         passos_vencidos = Contato.objects.filter(proximo_feito_em__isnull=True, proximo_data__lt=hoje).count()
@@ -719,7 +719,7 @@ def _sincronizar_grupo(v: VendedorAgro, ativo: bool | None = None) -> None:
 class VendedorViewSet(viewsets.ModelViewSet):
     serializer_class = VendedorAgroSerializer
     permission_classes = [EhGestor]
-    queryset = VendedorAgro.objects.select_related('user').prefetch_related('metas')
+    queryset = VendedorAgro.objects.select_related('user__colaborador').prefetch_related('metas')
     http_method_names = ['get', 'post', 'patch', 'delete']
 
     def perform_create(self, serializer):
@@ -768,11 +768,14 @@ class VendedorViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def usuarios(self, request):
         q = (request.query_params.get('q') or '').strip()
-        qs = User.objects.filter(is_active=True)
+        qs = User.objects.filter(is_active=True).select_related('colaborador')
         if q:
-            qs = qs.filter(Q(username__icontains=q) | Q(first_name__icontains=q) | Q(last_name__icontains=q))
-        return Response([{'id': u.id, 'nome': u.get_full_name() or u.username, 'username': u.username}
-                         for u in qs.order_by('first_name', 'username')[:30]])
+            qs = qs.filter(Q(username__icontains=q) | Q(first_name__icontains=q) | Q(last_name__icontains=q)
+                           | Q(colaborador__nome__icontains=q))
+
+        lista = [{'id': u.id, 'nome': nome_usuario(u), 'username': u.username} for u in qs.order_by("colaborador__nome", "first_name", "username").distinct()[:60]]
+        lista.sort(key=lambda x: x['nome'].lower())
+        return Response(lista[:30])
 
     @action(detail=False, methods=['get'])
     def comissoes(self, request):
@@ -811,7 +814,7 @@ class VendedorViewSet(viewsets.ModelViewSet):
             saida.append({
                 'id': r.id, 'nome': r.nome, 'segmento': r.segmento or '', 'empresa': r.empresa or '',
                 'agro': 'AGRO' in (r.segmento or '').upper(),
-                'user': u.id if u else None, 'user_nome': (u.get_full_name() or u.username) if u else '',
+                'user': u.id if u else None, 'user_nome': nome_usuario(u),
                 'repcods': sorted(por_nome.get(chave, [])), 'ja_cadastrado': bool(u and u.id in ja),
             })
         saida.sort(key=lambda x: (not x['agro'], x['nome']))

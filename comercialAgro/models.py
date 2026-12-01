@@ -19,6 +19,22 @@ from django.db import models
 from . import regras
 
 
+
+def nome_usuario(user) -> str:
+    """Nome para mostrar: o do Colaborador (RH), senão first/last name, senão o login.
+
+    01/12/2026: muitos usuários não têm first/last_name e apareciam como "jian.teste".
+    Quem lista muitos vendedores deve usar select_related('vendedor__user__colaborador').
+    """
+    if not user:
+        return ''
+    try:
+        colab = user.colaborador
+    except Exception:  # sem Colaborador (RelatedObjectDoesNotExist) ou app de RH fora
+        colab = None
+    nome = (getattr(colab, 'nome', '') or '').strip()
+    return nome.title() if nome else (user.get_full_name() or user.username)
+
 class VendedorAgro(models.Model):
     """Usuário do ManagerDB ↔ códigos REPCOD do SGA (uma pessoa tem um código por região)."""
 
@@ -45,7 +61,7 @@ class VendedorAgro(models.Model):
 
     @property
     def nome(self) -> str:
-        return self.user.get_full_name() or self.user.username
+        return nome_usuario(self.user)
 
 
 class MetaAgro(models.Model):
