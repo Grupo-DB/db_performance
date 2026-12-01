@@ -52,26 +52,29 @@ def produtos(filial: int = 0, cliente: int | None = None) -> list[dict]:
 
 
 def _sem_tabela() -> list[dict]:
-    """Produtos agro em tonelada SEM preço de tabela, mas vendidos nos últimos 12 meses.
+    """Produtos agro SEM preço de tabela, mas vendidos nos últimos 12 meses.
 
     01/12/2026: a cal agrícola (grupo 1974, "Óxido" no BI: Cal Virgem e Cal Hidratada Big Bag)
     é vendida pela matriz em TN e não tem PRECOCLIENTE nenhum, então ficava fora da cotação.
     Entra com preco_padrao None: o vendedor digita o preço e a cotação vai sempre ao gestor
     (regras.precisa_aprovacao sem padrão = True). Fertilizantes sem venda continuam fora.
+    Entra também o que não é TN (Cal Virgem SC 20 kg): a cotação segue em t e R$/t e o
+    `peso_kg` da unidade (ESTQPESO) converte; o pedido é conferido em t pelo mesmo peso.
+    Os ensacados de calcário têm tabela e continuam fora (decisão de 19/11).
     """
     chave = 'agro:produtos_sem_tabela'
     dados = cache.get(chave)
     if dados is not None:
         return dados
     linhas = base._limpar(base._rows(f"""
-        SELECT E.ESTQCOD cod, E.ESTQNOME descricao, ESP.ESPSIGLA unidade
+        SELECT E.ESTQCOD cod, E.ESTQNOME descricao, ESP.ESPSIGLA unidade, E.ESTQPESO peso_kg
         FROM ESTOQUE E JOIN ESPECIE ESP ON ESP.ESPCOD = E.ESTQESP
-        WHERE E.ESTQGALM IN ({_AGRO}) AND ISNULL(E.ESTQBLOQ, 'N') <> 'S' AND ESP.ESPSIGLA IN ('TN', 'TON', 'T')
+        WHERE E.ESTQGALM IN ({_AGRO}) AND ISNULL(E.ESTQBLOQ, 'N') <> 'S' AND E.ESTQPESO > 0
           AND EXISTS (SELECT 1 FROM ITEMPEDIDO I JOIN PEDIDO P ON P.PEDNUM = I.IPEDPED
                       WHERE I.IPEDESTQ = E.ESTQCOD AND P.PEDSIT = 0 AND P.PEDDATA >= :desde)
         ORDER BY E.ESTQGALM, E.ESTQNOME
     """, desde=_d(date.today() - timedelta(days=SALDO_DIAS))))
-    dados = [{'cod': l['cod'], 'descricao': l['descricao'], 'unidade': l['unidade'],
+    dados = [{'cod': l['cod'], 'descricao': l['descricao'], 'unidade': l['unidade'], 'peso_kg': float(l['peso_kg']),
               'preco_padrao': None, 'preco_cliente': False} for l in linhas]
     cache.set(chave, dados, CACHE_SEG)
     return dados
@@ -218,7 +221,9 @@ def pedido(numero: int) -> dict | None:
     p['prazo_texto'] = (p.get('prazo_texto') or '').strip()
     p['prazo'] = regras.prazo_em_dias(p['prazo_texto'])
     p['itens'] = base._limpar(base._rows(f"""
-        SELECT I.IPEDESTQ produto, E.ESTQNOME descricao, {_TONS} toneladas, I.IPEDUNIT preco
+        SELECT I.IPEDESTQ produto, E.ESTQNOME descricao, {_TONS} toneladas,
+               -- R$/t como a cotação: saco de 20 kg a R$ 15 = R$ 750/t (TN tem ESTQPESO 1000 → igual)
+               I.IPEDUNIT * 1000.0 / CASE WHEN E.ESTQPESO > 0 THEN E.ESTQPESO ELSE 1000 END preco
         FROM ITEMPEDIDO I JOIN ESTOQUE E ON E.ESTQCOD = I.IPEDESTQ WHERE I.IPEDPED = :n
     """, n=int(numero)))
     for i in p['itens']:
