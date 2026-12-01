@@ -62,6 +62,7 @@ urlpatterns = [
     path('conformidadeLegal/', include('conformidadeLegal.urls')),
     path('vistorias/', include('vistorias.urls')),
     path('push/', include('push.urls')),
+    path('inicio/', include('inicio.urls')),
     # Dashboard financeiro (artifact do Claude) hospedado com senha única — ver cockpitFinanceiro/views.py
     path('financeiro/', include('cockpitFinanceiro.urls')),
 ]

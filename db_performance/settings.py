@@ -136,6 +136,7 @@ INSTALLED_APPS = [
     'conformidadeLegal',
     'vistorias',
     'push',
+    'inicio',
 ]
 
 MIDDLEWARE = [
@@ -321,6 +322,15 @@ EMAILS_AVISO_DOCUMENTOS = []
 GRUPO_AVISO_DOCUMENTOS = 'Gestão de Documentos'
 
 
+
+# 01/12/2026: o padrão continua o LocMem (por processo), como sempre foi. O 'compartilhado'
+# (Redis, banco 2 — o 0 é do Celery) serve a quem precisa enxergar entre processos: a página
+# inicial calcula as carteiras de comissão no Celery e o site lê o resultado.
+CACHES = {
+    'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'},
+    'compartilhado': {'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+                      'LOCATION': 'redis://localhost:6379/2', 'KEY_PREFIX': 'manager'},
+}
 
 CELERY_BROKER_URL = 'redis://localhost:6379/0'
 CELERY_RESULT_BACKEND = 'redis://localhost:6379/0'

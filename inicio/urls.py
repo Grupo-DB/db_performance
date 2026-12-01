@@ -1,0 +1,8 @@
+from django.urls import path
+
+from . import views
+
+urlpatterns = [
+    path('', views.inicio, name='inicio'),
+    path('indicadores/', views.indicadores, name='inicio-indicadores'),
+]
