@@ -773,9 +773,10 @@ class VendedorViewSet(viewsets.ModelViewSet):
             qs = qs.filter(Q(username__icontains=q) | Q(first_name__icontains=q) | Q(last_name__icontains=q)
                            | Q(colaborador__nome__icontains=q))
 
-        lista = [{'id': u.id, 'nome': nome_usuario(u), 'username': u.username} for u in qs.order_by("colaborador__nome", "first_name", "username").distinct()[:60]]
+        # 01/12: era [:30] e a lista parava no "F". Usuários ativos são poucas centenas: manda todos.
+        lista = [{'id': u.id, 'nome': nome_usuario(u), 'username': u.username} for u in qs.distinct()[:2000]]
         lista.sort(key=lambda x: x['nome'].lower())
-        return Response(lista[:30])
+        return Response(lista)
 
     @action(detail=False, methods=['get'])
     def comissoes(self, request):
