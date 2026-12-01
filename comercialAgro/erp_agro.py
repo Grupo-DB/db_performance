@@ -44,8 +44,37 @@ def produtos(filial: int = 0, cliente: int | None = None) -> list[dict]:
     """Produtos agro vendidos em tonelada, com o preço padrão (tabela do SGA) na unidade."""
     itens = [p for p in base.catalogo(filial, cliente)
              if p.get('grupo_cod') in regras.GRUPOS_AGRO and (p.get('unidade') or '').upper() in ('TN', 'TON', 'T')]
-    return [{'cod': p['cod'], 'descricao': p['descricao'], 'unidade': p['unidade'],
-             'preco_padrao': float(p['preco_tabela']), 'preco_cliente': p['preco_cliente']} for p in itens]
+    out = [{'cod': p['cod'], 'descricao': p['descricao'], 'unidade': p['unidade'],
+            'preco_padrao': float(p['preco_tabela']), 'preco_cliente': p['preco_cliente']} for p in itens]
+    tem = {p['cod'] for p in out}
+    out += [p for p in _sem_tabela() if p['cod'] not in tem]
+    return out
+
+
+def _sem_tabela() -> list[dict]:
+    """Produtos agro em tonelada SEM preço de tabela, mas vendidos nos últimos 12 meses.
+
+    01/12/2026: a cal agrícola (grupo 1974, "Óxido" no BI: Cal Virgem e Cal Hidratada Big Bag)
+    é vendida pela matriz em TN e não tem PRECOCLIENTE nenhum, então ficava fora da cotação.
+    Entra com preco_padrao None: o vendedor digita o preço e a cotação vai sempre ao gestor
+    (regras.precisa_aprovacao sem padrão = True). Fertilizantes sem venda continuam fora.
+    """
+    chave = 'agro:produtos_sem_tabela'
+    dados = cache.get(chave)
+    if dados is not None:
+        return dados
+    linhas = base._limpar(base._rows(f"""
+        SELECT E.ESTQCOD cod, E.ESTQNOME descricao, ESP.ESPSIGLA unidade
+        FROM ESTOQUE E JOIN ESPECIE ESP ON ESP.ESPCOD = E.ESTQESP
+        WHERE E.ESTQGALM IN ({_AGRO}) AND ISNULL(E.ESTQBLOQ, 'N') <> 'S' AND ESP.ESPSIGLA IN ('TN', 'TON', 'T')
+          AND EXISTS (SELECT 1 FROM ITEMPEDIDO I JOIN PEDIDO P ON P.PEDNUM = I.IPEDPED
+                      WHERE I.IPEDESTQ = E.ESTQCOD AND P.PEDSIT = 0 AND P.PEDDATA >= :desde)
+        ORDER BY E.ESTQGALM, E.ESTQNOME
+    """, desde=_d(date.today() - timedelta(days=SALDO_DIAS))))
+    dados = [{'cod': l['cod'], 'descricao': l['descricao'], 'unidade': l['unidade'],
+              'preco_padrao': None, 'preco_cliente': False} for l in linhas]
+    cache.set(chave, dados, CACHE_SEG)
+    return dados
 
 
 def preco_padrao(produto: int, filial: int = 0, cliente: int | None = None) -> float | None:
