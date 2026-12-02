@@ -652,3 +652,76 @@ class EstoqueMinimoTests(CombustivelBase):
             self.assertEqual(str(r.data['minimo']), '1500.50')
             self.assertEqual(self.client.put('/combustivel/lubrificacao/estoque/12345/limite/', {'minimo': 1}, format='json').status_code, 400)
             self.assertEqual(self.client.delete('/combustivel/lubrificacao/estoque/282/limite/').status_code, 204)
+
+
+class ReguaTests(CombustivelBase):
+    """Régua em cm (02/12/2026): a conta reproduz as tabelas da SoderTecno (s500.pdf / s10.pdf)."""
+
+    # Linhas legíveis das tabelas do fabricante.
+    S500 = {1: 7, 3: 34, 20: 574, 30: 1037, 65: 3096, 66: 3162, 80: 4096, 96: 5192, 129: 7413,
+            140: 8103, 150: 8690, 160: 9227, 170: 9698, 180: 10077, 190: 10308, 191: 10315}
+    S10 = {2: 36, 5: 142, 10: 398, 20: 1113, 30: 2019, 40: 3069, 50: 4232, 64: 6011, 65: 6143, 80: 8208, 100: 11122,
+           120: 14144, 128: 15364, 129: 15517, 150: 18705, 170: 21654, 180: 23070, 193: 24829, 200: 25727,
+           244: 30117, 250: 30434}
+
+    def test_conta_bate_com_as_tabelas(self):
+        from . import regua
+        for cm, l in self.S500.items():
+            self.assertLessEqual(abs(round(regua.litros(191, 360, cm)) - l), 1, f'S-500 {cm} cm')
+        for cm, l in self.S10.items():
+            self.assertLessEqual(abs(round(regua.litros(255, Decimal('598.7'), cm)) - l), 1, f'S-10 {cm} cm')
+
+    def test_altura_por_litros_e_inversa(self):
+        from . import regua
+        t = Tanque(diametro_cm=Decimal('191'), comprimento_cm=Decimal('360'))
+        self.assertAlmostEqual(regua.altura_por_litros(t, 4096), 80, delta=0.1)
+        self.assertEqual(len(regua.tabela(t)), 191)
+
+    def test_medicao_em_cm_calcula_os_litros(self):
+        self.tanque.diametro_cm, self.tanque.comprimento_cm = Decimal('255'), Decimal('598.7')
+        self.tanque.save()
+        self.client.force_authenticate(self.gestor)
+        # Litros digitados são ignorados quando vem a altura.
+        r = self.client.post('/combustivel/medicoes/', {'tanque': self.tanque.id, 'altura_cm': '100', 'litros': '1'}, format='multipart')
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertAlmostEqual(float(r.data['litros']), 11122, delta=1)
+        r = self.client.post('/combustivel/medicoes/', {'tanque': self.tanque.id, 'altura_cm': '300'}, format='multipart')
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post('/combustivel/medicoes/', {'tanque': self.tanque.id}, format='multipart')
+        self.assertEqual(r.status_code, 400)
+
+    def test_tanque_sem_arqueacao_aceita_so_litros(self):
+        self.client.force_authenticate(self.gestor)
+        r = self.client.post('/combustivel/medicoes/', {'tanque': self.tanque.id, 'altura_cm': '100'}, format='multipart')
+        self.assertEqual(r.status_code, 400)
+        r = self.client.post('/combustivel/medicoes/', {'tanque': self.tanque.id, 'litros': '2500'}, format='multipart')
+        self.assertEqual(r.status_code, 201, r.data)
+
+    def test_arqueacao_endpoint(self):
+        self.tanque.diametro_cm, self.tanque.comprimento_cm = Decimal('191'), Decimal('360')
+        self.tanque.save()
+        self.client.force_authenticate(self.leitor)
+        r = self.client.get(f'/combustivel/tanques/{self.tanque.id}/arqueacao/?altura=80,0')
+        self.assertEqual(r.status_code, 200)
+        self.assertAlmostEqual(r.data['litros'], 4096, delta=1)
+        self.assertEqual(r.data['tabela'][64], {'cm': 65, 'litros': 3096})
+
+    def test_ler_regua_pela_foto(self):
+        from . import regua
+        self.tanque.diametro_cm, self.tanque.comprimento_cm = Decimal('255'), Decimal('598.7')
+        self.tanque.save()
+        self.client.force_authenticate(self.gestor)
+        resposta = {'legivel': True, 'altura_cm': 100.04, 'confianca': 'alta', 'numeros_vistos': [90, 100, 110], 'motivo': 'ok'}
+        with patch('combustivel.regua.ler_foto', side_effect=lambda jpeg, t: regua.normalizar_leitura(resposta, t)):
+            r = self.client.post('/combustivel/medicoes/ler-regua/', {'tanque': self.tanque.id, 'foto': _foto()}, format='multipart')
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data['altura_cm'], 100.0)
+        self.assertAlmostEqual(r.data['litros'], 11122, delta=1)
+        # Leitura fora do tanque vira ilegível.
+        fora = regua.normalizar_leitura({**resposta, 'altura_cm': 400}, self.tanque)
+        self.assertFalse(fora['legivel'])
+        self.assertIsNone(fora['litros'])
+        # Operador não mede régua.
+        self.client.force_authenticate(self.operador)
+        r = self.client.post('/combustivel/medicoes/ler-regua/', {'tanque': self.tanque.id, 'foto': _foto()}, format='multipart')
+        self.assertEqual(r.status_code, 403)

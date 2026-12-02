@@ -138,7 +138,8 @@ INSTALLED_APPS = [
     'push',
     'inicio',
     'biProducao',
-    'expedicaoFilial'
+    'expedicaoFilial',
+    'manutencaoOS'
 ]
 
 MIDDLEWARE = [

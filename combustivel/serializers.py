@@ -46,7 +46,7 @@ class TanqueSerializer(serializers.ModelSerializer):
     class Meta:
         model = Tanque
         fields = ['id', 'nome', 'tipo', 'equipamento', 'envia_ao_sga', 'filial', 'produto', 'produto_nome',
-                  'capacidade_l', 'estoque_minimo_l', 'bomba_ident', 'ativo', 'criado_em']
+                  'capacidade_l', 'estoque_minimo_l', 'bomba_ident', 'diametro_cm', 'comprimento_cm', 'ativo', 'criado_em']
         read_only_fields = ['criado_em']
 
     def validate(self, attrs):
@@ -55,6 +55,12 @@ class TanqueSerializer(serializers.ModelSerializer):
             # Tanque fixo sempre baixa no SGA; os campos de comboio não se aplicam.
             attrs['envia_ao_sga'] = True
             attrs['equipamento'] = None
+        d = attrs.get('diametro_cm', getattr(self.instance, 'diametro_cm', None))
+        c = attrs.get('comprimento_cm', getattr(self.instance, 'comprimento_cm', None))
+        if bool(d) != bool(c):
+            raise serializers.ValidationError({'diametro_cm': 'Para medir em cm, informe diâmetro E comprimento (ou deixe os dois vazios).'})
+        if (d is not None and d <= 0) or (c is not None and c <= 0):
+            raise serializers.ValidationError({'diametro_cm': 'Diâmetro e comprimento precisam ser maiores que zero.'})
         return attrs
 
     def validate_capacidade_l(self, v):
@@ -71,9 +77,10 @@ class MedicaoSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = MedicaoTanque
-        fields = ['id', 'tanque', 'medido_em', 'litros', 'saldo_sistema_l', 'diferenca_l', 'foto', 'tem_foto',
-                  'observacao', 'usuario_nome', 'criado_em']
+        fields = ['id', 'tanque', 'medido_em', 'altura_cm', 'litros', 'altura_lida_ia_cm', 'confianca_ia', 'saldo_sistema_l',
+                  'diferenca_l', 'foto', 'tem_foto', 'observacao', 'usuario_nome', 'criado_em']
         read_only_fields = ['saldo_sistema_l', 'criado_em']
+        extra_kwargs = {'litros': {'required': False}}
 
     def get_tem_foto(self, obj):
         return bool(obj.foto)
@@ -87,9 +94,26 @@ class MedicaoSerializer(serializers.ModelSerializer):
         return float(obj.litros - obj.saldo_sistema_l)
 
     def validate_litros(self, v):
-        if v < 0:
+        if v is not None and v < 0:
             raise serializers.ValidationError('Leitura não pode ser negativa.')
         return v
+
+    def validate(self, attrs):
+        from . import regua
+        tanque = attrs['tanque']
+        altura = attrs.get('altura_cm')
+        if altura is not None:
+            if not regua.tem_arqueacao(tanque):
+                raise serializers.ValidationError({'altura_cm': 'Este tanque não tem diâmetro/comprimento cadastrados: informe os litros.'})
+            if altura < 0 or altura > tanque.diametro_cm:
+                raise serializers.ValidationError({'altura_cm': f'A régua vai de 0 a {tanque.diametro_cm:g} cm neste tanque.'})
+            # Com a altura, os litros SEMPRE saem da arqueação (não confia no número digitado).
+            attrs['litros'] = regua.decimal(regua.litros_do_tanque(tanque, altura))
+        elif attrs.get('litros') is None:
+            raise serializers.ValidationError({'litros': 'Informe a altura da régua ou os litros.'})
+        if attrs.get('confianca_ia') not in ('', None, 'alta', 'media', 'baixa'):
+            attrs['confianca_ia'] = ''
+        return attrs
 
 
 class AbastecimentoSerializer(serializers.ModelSerializer):

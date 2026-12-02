@@ -16,7 +16,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import erp, integracao, lubrificacao, regras
+from . import erp, integracao, lubrificacao, regras, regua
 from .models import (
     BASE_CODIGO_INTEGRACAO, MARCA_TESTE, PRIVADO, Transferencia, PRODUTOS, Abastecimento, Auditoria, ChaveIntegracao, LimiteLubrificante, LoteIntegracao, Lubrificacao, MedicaoTanque, Tanque,
 )
@@ -25,7 +25,7 @@ from .permissions import (
     TemChaveQueConfirma, eh_gestor, ip_do_pedido,
 )
 from .serializers import (
-    AbastecimentoSerializer, TransferenciaSerializer, ChaveSerializer, LoteSerializer, LubrificacaoSerializer, MedicaoSerializer, TanqueSerializer,
+    AbastecimentoSerializer, FotoSegura, TransferenciaSerializer, ChaveSerializer, LoteSerializer, LubrificacaoSerializer, MedicaoSerializer, TanqueSerializer,
 )
 
 # Situações que ainda podem ir para o SGA.
@@ -147,8 +147,10 @@ def situacao_tanques(serie=None) -> tuple[list[dict], str | None]:
             'id': t.id, 'nome': t.nome, 'tipo': t.tipo, 'equipamento': t.equipamento, 'envia_ao_sga': t.envia_ao_sga,
             'produto': t.produto, 'produto_nome': t.produto_nome, 'filial': t.filial,
             'capacidade_l': cap, 'estoque_minimo_l': float(t.estoque_minimo_l),
+            'regua_cm': float(t.diametro_cm) if regua.tem_arqueacao(t) else None,
             'ultima_medicao': {
                 'medido_em': med.medido_em, 'litros': float(med.litros),
+                'altura_cm': float(med.altura_cm) if med.altura_cm is not None else None,
                 'diferenca_l': float(med.litros - med.saldo_sistema_l) if med.saldo_sistema_l is not None else None,
             } if med else None,
         }
@@ -238,6 +240,23 @@ class TanqueViewSet(viewsets.ModelViewSet):
         dados, erro = situacao_tanques()
         return Response({'tanques': dados, 'aviso': erro})
 
+    @action(detail=True, methods=['get'])
+    def arqueacao(self, request, pk=None):
+        """Tabela cm → litros (a mesma da SoderTecno) e, com ?altura=, o volume naquela altura."""
+        t = self.get_object()
+        if not regua.tem_arqueacao(t):
+            return Response({'detail': 'Tanque sem diâmetro/comprimento cadastrados.'}, status=status.HTTP_404_NOT_FOUND)
+        saida = {'tanque': t.id, 'diametro_cm': float(t.diametro_cm), 'comprimento_cm': float(t.comprimento_cm),
+                 'capacidade_geometrica_l': round(regua.litros(t.diametro_cm, t.comprimento_cm, t.diametro_cm)),
+                 'tabela': regua.tabela(t)}
+        if request.query_params.get('altura'):
+            try:
+                h = float(str(request.query_params['altura']).replace(',', '.'))
+            except ValueError:
+                raise ValidationError({'altura': 'Altura inválida.'})
+            saida['litros'] = round(regua.litros_do_tanque(t, h), 1)
+        return Response(saida)
+
 
 class MedicaoViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, viewsets.GenericViewSet):
     permission_classes = [LeituraOuGestao]  # régua é da gestão; o operador só faz as baixas
@@ -256,7 +275,30 @@ class MedicaoViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, viewsets.Ge
         saldo = next((x['saldo_l'] for x in situacao if x['id'] == tanque.id), None)
         m = serializer.save(usuario=self.request.user,
                             saldo_sistema_l=Decimal(str(round(saldo, 2))) if saldo is not None else None)
-        auditar(self.request, 'medicao.criar', m.tanque, litros=float(m.litros))
+        auditar(self.request, 'medicao.criar', m.tanque, litros=float(m.litros),
+                altura_cm=float(m.altura_cm) if m.altura_cm is not None else None)
+
+    @action(detail=False, methods=['post'], url_path='ler-regua', throttle_classes=[LimiteRegistro])
+    def ler_regua(self, request):
+        """
+        Foto da régua → altura sugerida pela IA e os litros pela arqueação. NÃO grava nada: a pessoa
+        confere o número e salva a medição (com a mesma foto) pelo POST normal.
+        """
+        tanque = Tanque.objects.filter(pk=request.data.get('tanque'), ativo=True).first()
+        if tanque is None:
+            raise ValidationError({'tanque': 'Escolha o tanque.'})
+        if not regua.tem_arqueacao(tanque):
+            raise ValidationError({'tanque': 'Este tanque não tem diâmetro/comprimento cadastrados (Tanques → editar).'})
+        foto = request.FILES.get('foto')
+        if not foto:
+            raise ValidationError({'foto': 'Envie a foto da régua.'})
+        jpeg = FotoSegura().to_internal_value(foto).read()
+        try:
+            leitura = regua.ler_foto(jpeg, tanque)
+        except regua.FalhaLeitura as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        auditar(request, 'medicao.ler_regua', tanque, altura_cm=leitura['altura_cm'], confianca=leitura['confianca'])
+        return Response(leitura)
 
 
 class TransferenciaViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):

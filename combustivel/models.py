@@ -81,6 +81,11 @@ class Tanque(models.Model):
     # O saldo NÃO é guardado aqui: vem do SGA (QUANTESTOQUE da filial + produto), menos o que
     # o Manager registrou e o SGA ainda não baixou. A régua (MedicaoTanque) mostra a diferença.
     bomba_ident = models.CharField(max_length=40, blank=True, default='', help_text='Identificação da bomba na integração')
+    # Arqueação (régua → litros), cilindro deitado: ver regua.py. Vazio = a régua é digitada em litros.
+    diametro_cm = models.DecimalField(max_digits=7, decimal_places=2, null=True, blank=True,
+                                      help_text='Diâmetro interno (altura máxima da régua), em cm')
+    comprimento_cm = models.DecimalField(max_digits=7, decimal_places=2, null=True, blank=True,
+                                         help_text='Comprimento EFETIVO (o que faz a conta bater com a tabela do fabricante), em cm')
     ativo = models.BooleanField(default=True)
     criado_em = models.DateTimeField(auto_now_add=True)
 
@@ -100,6 +105,11 @@ class MedicaoTanque(models.Model):
     tanque = models.ForeignKey(Tanque, on_delete=models.CASCADE, related_name='medicoes')
     medido_em = models.DateTimeField(default=timezone.now)
     litros = models.DecimalField(max_digits=10, decimal_places=2)
+    # Altura lida na régua (cm). Com ela os litros saem da arqueação do tanque.
+    altura_cm = models.DecimalField(max_digits=7, decimal_places=2, null=True, blank=True)
+    # O que a IA leu na foto (para comparar com o que a pessoa confirmou).
+    altura_lida_ia_cm = models.DecimalField(max_digits=7, decimal_places=2, null=True, blank=True)
+    confianca_ia = models.CharField(max_length=10, blank=True, default='')
     saldo_sistema_l = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True,
                                           help_text='Saldo do SGA na hora da medição')
     foto = models.ImageField(upload_to=_caminho_foto, storage=PRIVADO, null=True, blank=True)
