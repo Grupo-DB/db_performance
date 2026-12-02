@@ -1,0 +1,780 @@
+{
+ "config": {
+  "munck_paletes_max": 10.0,
+  "munck_peso_max_kg": 15000.0,
+  "dias_uteis_semana": 5.0,
+  "cobertura_min_dias": 2.0,
+  "cobertura_max_dias": 5.0,
+  "semanas_regular": 13.0,
+  "semanas_ocasional": 4.0,
+  "data_saldo_inicial": "2026-11-23",
+  "nome": "CD MPA",
+  "regras_frete_munck": "A somas dos fretes dos clientes devem ficar igual ou superior a coluna D, sendo autorizado em casos especificos ficar abaixo somente 10%.\nA carga deve ser composta de 10 paletes - onde obrigatóriamente pelo menos 6 paletes devem pesar 1,560kg ou 1,600 e os outros 4 podem ter peso inferior.\nO preço da ton sempre sera o da coluna F. Coluna E só pode ser usado mediante autorização.\nQuando o cliente comprar somente 1cx de pasta ou somente baldes o frete fixo ou por ton sera escolhido pelo vendedor.",
+  "regras_frete_ze": "Todas as cargas terão chapa para descarga de até 20mts do caminhão.\nA carga deve ser composta de até 12 paletes, onde no maximo 6 paletes podem ser descarregados com chapa e os demais ficam por conta do cliente.\nAvisar o Ze dois dias antes que tera entregas que necessitam do chapa.\nSempre sinalizar quais clientes serão com descarga."
+ },
+ "motoristas": [
+  "JAMERSON",
+  "JOÃO PEDRO"
+ ],
+ "formas": [
+  {
+   "nome": "MUNCK",
+   "agenda_munck": true,
+   "retira": false
+  },
+  {
+   "nome": "RETIRA",
+   "agenda_munck": false,
+   "retira": true
+  },
+  {
+   "nome": "FILIAL",
+   "agenda_munck": true,
+   "retira": false
+  },
+  {
+   "nome": "PRODOCIMO",
+   "agenda_munck": false,
+   "retira": false
+  },
+  {
+   "nome": "ZE IVAN",
+   "agenda_munck": false,
+   "retira": false
+  },
+  {
+   "nome": "TRANSPORTADORA",
+   "agenda_munck": false,
+   "retira": false
+  }
+ ],
+ "produtos": [
+  {
+   "nome": "ASSENTAMENTO",
+   "peso_kg": 25.0,
+   "un_palete": 64.0,
+   "saldo_inicial": 0,
+   "ordem": 1,
+   "codigos": [
+    {
+     "cod": 22089,
+     "fator": 1
+    },
+    {
+     "cod": 33216,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "MULTIPLO USO",
+   "peso_kg": 20.0,
+   "un_palete": 80.0,
+   "saldo_inicial": 1363.0,
+   "ordem": 2,
+   "codigos": [
+    {
+     "cod": 24222,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "MÉDIA",
+   "peso_kg": 25.0,
+   "un_palete": 64.0,
+   "saldo_inicial": 504.0,
+   "ordem": 3,
+   "codigos": [
+    {
+     "cod": 23987,
+     "fator": 1
+    },
+    {
+     "cod": 33103,
+     "fator": 1
+    },
+    {
+     "cod": 2711,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "GROSSA C/ FIBRA",
+   "peso_kg": 25.0,
+   "un_palete": 64.0,
+   "saldo_inicial": 1766.0,
+   "ordem": 4,
+   "codigos": [
+    {
+     "cod": 29905,
+     "fator": 1
+    },
+    {
+     "cod": 23988,
+     "fator": 1
+    },
+    {
+     "cod": 2716,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "REVEST ARVIII",
+   "peso_kg": 20.0,
+   "un_palete": 80.0,
+   "saldo_inicial": 0,
+   "ordem": 5,
+   "codigos": [
+    {
+     "cod": 23989,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "PISO TIPO 5",
+   "peso_kg": 25.0,
+   "un_palete": 64.0,
+   "saldo_inicial": 192.0,
+   "ordem": 6,
+   "codigos": [
+    {
+     "cod": 27781,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "PISO TIPO 10",
+   "peso_kg": 25.0,
+   "un_palete": 64.0,
+   "saldo_inicial": 16.0,
+   "ordem": 7,
+   "codigos": [
+    {
+     "cod": 27782,
+     "fator": 1
+    },
+    {
+     "cod": 25878,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "MULTI CHAPISCO",
+   "peso_kg": 20.0,
+   "un_palete": 80.0,
+   "saldo_inicial": 22.0,
+   "ordem": 8,
+   "codigos": [
+    {
+     "cod": 2729,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "MASSA FINA",
+   "peso_kg": 20.0,
+   "un_palete": 80.0,
+   "saldo_inicial": 0,
+   "ordem": 9,
+   "codigos": [
+    {
+     "cod": 2719,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "ESTR. TIPO 5",
+   "peso_kg": 25.0,
+   "un_palete": 64.0,
+   "saldo_inicial": 0,
+   "ordem": 10,
+   "codigos": [
+    {
+     "cod": 27774,
+     "fator": 1
+    },
+    {
+     "cod": 24019,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "HIDRAULICA",
+   "peso_kg": 20.0,
+   "un_palete": 80.0,
+   "saldo_inicial": 1305.0,
+   "ordem": 11,
+   "codigos": [
+    {
+     "cod": 2743,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "EXTRA",
+   "peso_kg": 20.0,
+   "un_palete": 80.0,
+   "saldo_inicial": 1202.0,
+   "ordem": 12,
+   "codigos": [
+    {
+     "cod": 2744,
+     "fator": 1
+    },
+    {
+     "cod": 11592,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "EXTRA CHI",
+   "peso_kg": 20.0,
+   "un_palete": 80.0,
+   "saldo_inicial": 0,
+   "ordem": 13,
+   "codigos": [
+    {
+     "cod": 222,
+     "fator": 1
+    },
+    {
+     "cod": 11591,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "VIRGEM DB",
+   "peso_kg": 20.0,
+   "un_palete": 80.0,
+   "saldo_inicial": 0,
+   "ordem": 14,
+   "codigos": [
+    {
+     "cod": 2741,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "VIRGEM SELEÇÃO",
+   "peso_kg": 20.0,
+   "un_palete": 80.0,
+   "saldo_inicial": 45.0,
+   "ordem": 15,
+   "codigos": [
+    {
+     "cod": 2812,
+     "fator": 1
+    },
+    {
+     "cod": 11587,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "NIVELADORA",
+   "peso_kg": 15.0,
+   "un_palete": 104.0,
+   "saldo_inicial": 104.0,
+   "ordem": 16,
+   "codigos": [
+    {
+     "cod": 25478,
+     "fator": 1
+    },
+    {
+     "cod": 25477,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "FIN PÓ INT",
+   "peso_kg": 15.0,
+   "un_palete": 104.0,
+   "saldo_inicial": 2388.0,
+   "ordem": 17,
+   "codigos": [
+    {
+     "cod": 26,
+     "fator": 1
+    },
+    {
+     "cod": 11658,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "FIN PÓ EXT",
+   "peso_kg": 15.0,
+   "un_palete": 104.0,
+   "saldo_inicial": 2898.0,
+   "ordem": 18,
+   "codigos": [
+    {
+     "cod": 39,
+     "fator": 1
+    },
+    {
+     "cod": 11659,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "FIN INT PASTA 15KG",
+   "peso_kg": 15.0,
+   "un_palete": 56.0,
+   "saldo_inicial": 506.0,
+   "ordem": 19,
+   "codigos": [
+    {
+     "cod": 17185,
+     "fator": 1
+    },
+    {
+     "cod": 14890,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "FIN EXT PASTA 15KG",
+   "peso_kg": 15.0,
+   "un_palete": 56.0,
+   "saldo_inicial": 510.0,
+   "ordem": 20,
+   "codigos": [
+    {
+     "cod": 17186,
+     "fator": 1
+    },
+    {
+     "cod": 14891,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "FIN INT BD 25KG",
+   "peso_kg": 25.0,
+   "un_palete": 24.0,
+   "saldo_inicial": 103.0,
+   "ordem": 21,
+   "codigos": [
+    {
+     "cod": 16068,
+     "fator": 1
+    },
+    {
+     "cod": 16027,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "FIN EXT BD 25KG",
+   "peso_kg": 25.0,
+   "un_palete": 24.0,
+   "saldo_inicial": 86.0,
+   "ordem": 22,
+   "codigos": [
+    {
+     "cod": 16069,
+     "fator": 1
+    },
+    {
+     "cod": 16028,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "FIN BD 3KG",
+   "peso_kg": 3.0,
+   "un_palete": 120.0,
+   "saldo_inicial": 114.0,
+   "ordem": 23,
+   "codigos": [
+    {
+     "cod": 17187,
+     "fator": 1
+    },
+    {
+     "cod": 17726,
+     "fator": 6
+    },
+    {
+     "cod": 32729,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "CC5KG",
+   "peso_kg": 5.0,
+   "un_palete": 150.0,
+   "saldo_inicial": 310.0,
+   "ordem": 24,
+   "codigos": [
+    {
+     "cod": 210,
+     "fator": 1
+    },
+    {
+     "cod": 11638,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "CC8KG",
+   "peso_kg": 8.0,
+   "un_palete": 100.0,
+   "saldo_inicial": 296.0,
+   "ordem": 25,
+   "codigos": [
+    {
+     "cod": 2814,
+     "fator": 1
+    },
+    {
+     "cod": 11602,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "CB5KG",
+   "peso_kg": 5.0,
+   "un_palete": 150.0,
+   "saldo_inicial": 600.0,
+   "ordem": 26,
+   "codigos": [
+    {
+     "cod": 22,
+     "fator": 1
+    },
+    {
+     "cod": 11637,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "CB8KG",
+   "peso_kg": 8.0,
+   "un_palete": 100.0,
+   "saldo_inicial": 178.0,
+   "ordem": 27,
+   "codigos": [
+    {
+     "cod": 24,
+     "fator": 1
+    },
+    {
+     "cod": 11603,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "CONCRECAL",
+   "peso_kg": 20.0,
+   "un_palete": 80.0,
+   "saldo_inicial": 0,
+   "ordem": 28,
+   "codigos": [
+    {
+     "cod": 2728,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "COLANTE AC-I",
+   "peso_kg": 20.0,
+   "un_palete": 80.0,
+   "saldo_inicial": 0,
+   "ordem": 29,
+   "codigos": [
+    {
+     "cod": 2708,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "COLANTE AC-II",
+   "peso_kg": 20.0,
+   "un_palete": 80.0,
+   "saldo_inicial": 0,
+   "ordem": 30,
+   "codigos": [
+    {
+     "cod": 2709,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "COLANTE AC-III",
+   "peso_kg": 20.0,
+   "un_palete": 80.0,
+   "saldo_inicial": 0,
+   "ordem": 31,
+   "codigos": [
+    {
+     "cod": 2710,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "ESTR. TIPO 8",
+   "peso_kg": 25.0,
+   "un_palete": 64.0,
+   "saldo_inicial": 0,
+   "ordem": 32,
+   "codigos": [
+    {
+     "cod": 27775,
+     "fator": 1
+    },
+    {
+     "cod": 24020,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "PROJEÇÃO ARV-II",
+   "peso_kg": 25.0,
+   "un_palete": 64.0,
+   "saldo_inicial": 0,
+   "ordem": 33,
+   "codigos": [
+    {
+     "cod": 28347,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "EF. DEC. CINZA ÁRTICO",
+   "peso_kg": 5.0,
+   "un_palete": 96.0,
+   "saldo_inicial": 0,
+   "ordem": 34,
+   "codigos": [
+    {
+     "cod": 72,
+     "fator": 1
+    },
+    {
+     "cod": 11662,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "EF. DEC. CINZA URBANO",
+   "peso_kg": 5.0,
+   "un_palete": 96.0,
+   "saldo_inicial": 0,
+   "ordem": 35,
+   "codigos": [
+    {
+     "cod": 113,
+     "fator": 1
+    },
+    {
+     "cod": 11663,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "EF. DEC. CINZA FÓSSIL",
+   "peso_kg": 5.0,
+   "un_palete": 96.0,
+   "saldo_inicial": 0,
+   "ordem": 36,
+   "codigos": [
+    {
+     "cod": 38,
+     "fator": 1
+    }
+   ]
+  },
+  {
+   "nome": "EF. DEC. STUCCO 4KG",
+   "peso_kg": 4.0,
+   "un_palete": 96.0,
+   "saldo_inicial": 0,
+   "ordem": 37,
+   "codigos": [
+    {
+     "cod": 32590,
+     "fator": 1
+    },
+    {
+     "cod": 32589,
+     "fator": 1
+    }
+   ]
+  }
+ ],
+ "fretes": [
+  {
+   "municipio": "Arroio do Sal",
+   "pedagio_munck": 82.8,
+   "retorno_munck": 2174.79,
+   "frete_ze": 1246.25
+  },
+  {
+   "municipio": "Balneário Pinhal",
+   "pedagio_munck": 37.8,
+   "retorno_munck": 1799.33,
+   "frete_ze": 1167.98
+  },
+  {
+   "municipio": "Capão da Canoa",
+   "pedagio_munck": 82.8,
+   "retorno_munck": 1894.29,
+   "frete_ze": 1246.25
+  },
+  {
+   "municipio": "Caraá",
+   "pedagio_munck": 41.4,
+   "retorno_munck": 1413.42,
+   "frete_ze": 995.8
+  },
+  {
+   "municipio": "Cidreira",
+   "pedagio_munck": 82.8,
+   "retorno_munck": 1874.25,
+   "frete_ze": 1235.81
+  },
+  {
+   "municipio": "Dom Pedro de Alcântara",
+   "pedagio_munck": 124.2,
+   "retorno_munck": 2274.97,
+   "frete_ze": 1444.52
+  },
+  {
+   "municipio": "Imbé",
+   "pedagio_munck": 82.8,
+   "retorno_munck": 1723.98,
+   "frete_ze": 1157.55
+  },
+  {
+   "municipio": "Itati",
+   "pedagio_munck": 82.8,
+   "retorno_munck": 2064.59,
+   "frete_ze": 1334.95
+  },
+  {
+   "municipio": "Mampituba",
+   "pedagio_munck": 124.2,
+   "retorno_munck": 2495.37,
+   "frete_ze": 1559.31
+  },
+  {
+   "municipio": "Maquiné",
+   "pedagio_munck": 82.8,
+   "retorno_munck": 1754.04,
+   "frete_ze": 1173.2
+  },
+  {
+   "municipio": "Morrinhos do Sul",
+   "pedagio_munck": 124.2,
+   "retorno_munck": 2244.92,
+   "frete_ze": 1428.87
+  },
+  {
+   "municipio": "Osório",
+   "pedagio_munck": 82.8,
+   "retorno_munck": 1493.57,
+   "frete_ze": 1037.54
+  },
+  {
+   "municipio": "Santo Antônio da Patrulha",
+   "pedagio_munck": 82.8,
+   "retorno_munck": 1303.23,
+   "frete_ze": 938.41
+  },
+  {
+   "municipio": "Terra de Areia",
+   "pedagio_munck": 82.8,
+   "retorno_munck": 1914.32,
+   "frete_ze": 1256.68
+  },
+  {
+   "municipio": "Torres",
+   "pedagio_munck": 124.2,
+   "retorno_munck": 2405.21,
+   "frete_ze": 1512.35
+  },
+  {
+   "municipio": "Tramandaí",
+   "pedagio_munck": 82.8,
+   "retorno_munck": 1673.89,
+   "frete_ze": 1131.46
+  },
+  {
+   "municipio": "Três Cachoeiras",
+   "pedagio_munck": 124.2,
+   "retorno_munck": 2134.72,
+   "frete_ze": 1371.47
+  },
+  {
+   "municipio": "Três Forquilhas",
+   "pedagio_munck": 82.8,
+   "retorno_munck": 2024.52,
+   "frete_ze": 1314.08
+  },
+  {
+   "municipio": "Xangri-Lá",
+   "pedagio_munck": 82.8,
+   "retorno_munck": 1854.22,
+   "frete_ze": 1225.38
+  }
+ ],
+ "info_entregas": [
+  {
+   "cliente": "LUMAGGI",
+   "cidade": "TERRA DE AREIA",
+   "observacao": "TEM EMPILHADEIRA"
+  },
+  {
+   "cliente": "IMAGGI",
+   "cidade": "OSORIO",
+   "observacao": "TEM EMPILHADEIRA"
+  },
+  {
+   "cliente": "GSM",
+   "cidade": "",
+   "observacao": "PRECISA CHAPA"
+  },
+  {
+   "cliente": "DAFFER",
+   "cidade": "",
+   "observacao": "PRECISA CHAPA"
+  }
+ ]
+}
