@@ -175,3 +175,179 @@ class ProducaoTests(TestCase):
                  date(2026, 11, 1): 4.0, date(2026, 11, 2): 4.0, date(2026, 11, 3): 50.0}
         self.assertEqual(producao.resumo(dados, p),
                          {'mes': 15.0, 'anterior': 8.0, 'ultimo_dia': date(2026, 12, 2), 'ultimo': 5.0})
+
+
+class ResumosTests(TestCase):
+    """Resumos dos BIs (inicio/resumos.py): período só para Admin/Master, acesso por grupo, corte no dia."""
+
+    def setUp(self):
+        blocos.cache_inicio().clear()
+
+    def test_periodo(self):
+        from . import resumos
+        hoje = date(2026, 12, 10)
+        adm, bi = _usuario('adm', 'Admin'), _usuario('bi', 'comercialBI')
+        p = resumos.periodo(adm, None, None, hoje)
+        self.assertEqual((p['ini'], p['ate'], p['dia']), (date(2026, 12, 1), hoje, None))
+        p = resumos.periodo(adm, '2026-10', None, hoje)  # mês fechado: até o fim
+        self.assertEqual((p['ini'], p['ate']), (date(2026, 10, 1), date(2026, 10, 31)))
+        p = resumos.periodo(adm, None, '2026-11-15', hoje)  # só o dia: o mês vem dele
+        self.assertEqual((p['ini'], p['ate'], p['dia']), (date(2026, 11, 1), date(2026, 11, 15), date(2026, 11, 15)))
+        for mes, dia in (('2027-01', None), (None, '2026-12-11'), ('2026-10', '2026-11-02'), ('x', None)):
+            with self.assertRaises(ValueError):
+                resumos.periodo(adm, mes, dia, hoje)
+        # Quem não é Admin/Master não escolhe: sempre o mês corrente.
+        p = resumos.periodo(bi, '2026-10', '2026-10-05', hoje)
+        self.assertEqual((p['ini'], p['ate'], p['dia']), (date(2026, 12, 1), hoje, None))
+
+    def _mes_diario(self, mes, filtros=None, hoje=None):
+        dias = [{'data': f'2026-11-{d:02d}', 'dia': d, 'semana': 'x', 'valor': 100.0 * d, 'faturamento': 90.0 * d,
+                 't': 1.0, 'carregamento_t': 2.0, 'notas': 1, 'clientes': 1, 'ticket': 100.0 * d,
+                 'anterior_valor': 50.0} for d in range(1, 31)]
+        return {'dias': dias, 'totais': {'clientes': 7},
+                'anterior': {'mes': '2026-10', 'ate': '2026-10-03',
+                             'mesmo_periodo': {'valor': 300.0, 'faturamento': 270.0, 'carregamento_t': 6.0}},
+                'segmentos': [{'segmento': 'CC', 'valores': [10.0] * 30}, {'segmento': 'AGRO', 'valores': [30.0] * 30}],
+                'ultima_nota': '2026-11-30'}
+
+    def test_comercial_corta_no_dia(self):
+        from . import resumos
+        adm = _usuario('adm', 'Admin')
+        p = resumos.periodo(adm, None, '2026-11-03', date(2026, 12, 10))
+        with mock.patch('biComercial.comercial.mes_diario', self._mes_diario), \
+                mock.patch('push.avisos_comercial._meta_comercial_do_mes', return_value=0):
+            r = resumos.comercial(p)
+        self.assertEqual(r['totais']['valor'], 600.0)  # dias 1..3
+        self.assertEqual(r['variacao']['valor'], 100.0)
+        self.assertIsNone(r['totais']['clientes'])  # distintos não se somam por dia
+        self.assertEqual(r['dia_escolhido']['valor'], 300.0)
+        self.assertEqual([s['segmento'] for s in r['segmentos']], ['AGRO', 'CC'])
+        self.assertEqual(r['segmentos'][0]['valor'], 90.0)
+        self.assertTrue(r['dias'][3]['futuro'])
+        self.assertIsNone(r['meta'])
+
+    def test_endpoint_acesso(self):
+        c = APIClient()
+        self.assertEqual(c.get('/inicio/resumo/comercial/').status_code, 401)
+        c.force_authenticate(_usuario('lab', 'LabOperador'))
+        self.assertEqual(c.get('/inicio/resumo/comercial/').status_code, 403)
+        self.assertEqual(c.get('/inicio/resumo/producao/').status_code, 403)
+        self.assertEqual(c.get('/inicio/resumo/qualquer/').status_code, 403)
+        c.force_authenticate(_usuario('adm', 'Admin'))
+        self.assertEqual(c.get('/inicio/resumo/producao/?mes=2099-01').status_code, 400)
+        with mock.patch('biProducao.producao.painel', side_effect=RuntimeError('sga fora')), \
+                self.assertLogs('inicio.views', level='ERROR'):
+            self.assertEqual(c.get('/inicio/resumo/producao/').status_code, 502)
+
+    def test_producao(self):
+        from . import resumos
+        hoje = timezone.localdate()
+        painel = {
+            'comparacao': {'desde': '2026-10-01', 'ate': '2026-10-31'},
+            'totais': {'volume': 200.0, 'disponibilidade': 0.9, 'produtividade': 50.0, 'horas_operacao': 4.0,
+                       'horas_parada': 1.0, 'custo': 10.0, 'custo_t': 0.05, 'equipamentos': 2, 'dias': 3},
+            'anterior': {'volume': 100.0, 'disponibilidade': 0.8, 'produtividade': 40.0, 'horas_parada': 2.0, 'custo_t': 0.1},
+            'por_planta': [{'chave': 'CPV', 'volume': 200.0, 'disponibilidade': 0.9}],
+            'por_fabrica': [{'chave': 'CPV > FCM', 'planta': 'CPV', 'etapa': 'FCM', 'volume': 200.0,
+                             'disponibilidade': 0.9, 'produtividade': 50.0}],
+            'paradas': {'por_motivo': [{'chave': 'Turno sem programação de produção', 'horas': 9.0, 'ocorrencias': 3},
+                                       {'chave': 'Manutenção', 'horas': 1.0, 'ocorrencias': 1, 'acumulado': 1}]},
+            'britagem': {'volume': 30.0, 'viagens': 3},
+            'serie': {'escala': 'dia', 'pontos': [{'chave': hoje.isoformat(), 'volume': 20.0, 'horas_parada': 0,
+                                                    'disponibilidade': 1, 'produtividade': 5}]},
+        }
+        p = resumos.periodo(_usuario('adm', 'Admin'), None, hoje.isoformat())
+        with mock.patch('biProducao.producao.painel', return_value=painel):
+            r = resumos.producao(p)
+        self.assertEqual(r['variacao']['volume'], 100.0)
+        self.assertEqual(r['dia_escolhido']['volume'], 20.0)
+        self.assertEqual(r['britagem']['viagens'], 3)
+        self.assertEqual([x['chave'] for x in r['paradas']], ['Manutenção'])  # sem turno não é parada
+        painel['totais']['volume'] = 0.0  # nada lançado ainda: sem "−100%"
+        with mock.patch('biProducao.producao.painel', return_value=painel):
+            r = resumos._producao(p)
+        self.assertTrue(r['sem_lancamento'])
+        self.assertIsNone(r['variacao']['volume'])
+
+
+class PapeisTests(TestCase):
+    """Gestor vê a área; operador vê o que é dele (01/12/2026)."""
+
+    def setUp(self):
+        blocos.cache_inicio().clear()
+
+    def test_papel_do_laboratorio_e_dos_pedidos(self):
+        op = blocos.montar_indicadores(_usuario('op', 'LabOperador', 'vendasPedidos'), forcar=True)
+        ge = blocos.montar_indicadores(_usuario('ge', 'LabGestor', 'vendasGestao'), forcar=True)
+        papel = lambda r, c: next((i['papel'] for i in r['indicadores'] if i['chave'] == c), None)  # noqa: E731
+        self.assertEqual(papel(op, 'qualidade.finalizadas'), 'operador')
+        self.assertEqual(papel(ge, 'qualidade.finalizadas'), 'gestor')
+
+    def test_pedidos_do_vendedor_so_os_dele(self):
+        from pedidosVenda.models import PedidoVenda
+        vend, outro, gestor = _usuario('v', 'vendasPedidos'), _usuario('o', 'vendasPedidos'), _usuario('g', 'vendasGestao')
+        campos = {f.name for f in PedidoVenda._meta.fields}
+        obrig = {f.name: f for f in PedidoVenda._meta.fields
+                 if not f.null and not f.has_default() and not f.blank and f.name not in ('id', 'vendedor')}
+        if obrig:  # modelo com campos obrigatórios demais para montar aqui: a regra fica nos outros testes
+            self.skipTest(f'PedidoVenda exige {sorted(obrig)}')
+        agora = timezone.now()
+        for u in (vend, outro, outro):
+            PedidoVenda.objects.create(vendedor=u, status='LANCADO', lancado_em=agora)
+        self.assertIn('lancado_em', campos)
+        r_v = blocos.montar_indicadores(vend, forcar=True)
+        r_g = blocos.montar_indicadores(gestor, forcar=True)
+        v = next(i for i in r_v['indicadores'] if i['chave'] == 'vendas.pedidos_mes')
+        g = next(i for i in r_g['indicadores'] if i['chave'] == 'vendas.pedidos_mes')
+        self.assertEqual((v['valor'], v['papel']), (1, 'operador'))
+        self.assertEqual((g['valor'], g['papel']), (3, 'gestor'))
+
+
+class PeriodoIndicadoresTests(TestCase):
+    """O mês/dia escolhido por Admin/Master vale também para os indicadores (01/12/2026)."""
+
+    def setUp(self):
+        blocos.cache_inicio().clear()
+        # Sem SGA no teste: os indicadores que o leem ficam de fora (os outros testes os cobrem com mock).
+        sga = [i for i in blocos.indicadores() if i.modulo in ('Produção', 'BI Comercial', 'Comercial Agro', 'Comissões')]
+        for i in sga:
+            blocos._INDICADORES.remove(i)
+        self.addCleanup(blocos._INDICADORES.extend, sga)
+
+    def test_despesas_contam_ate_o_dia_escolhido(self):
+        from despesas.models import Despesa
+        obrig = {f.name for f in Despesa._meta.fields
+                 if not f.null and not f.has_default() and not f.blank and f.name not in ('id',)}
+        if obrig - {'data', 'valor', 'colaborador', 'tipo'}:
+            self.skipTest(f'Despesa exige {sorted(obrig)}')
+        extra = {'colaborador': 'Fulano', 'tipo': Despesa._meta.get_field('tipo').choices[0][0]
+                 if Despesa._meta.get_field('tipo').choices else 'OUTROS'}
+        hoje = timezone.localdate()
+        ini = hoje.replace(day=1) - timedelta(days=40)
+        mes = ini.replace(day=1)
+        Despesa.objects.create(data=mes.replace(day=5), valor=100, **extra)
+        Despesa.objects.create(data=mes.replace(day=20), valor=50, **extra)
+        adm = _usuario('adm', 'Admin')
+        val = lambda r: next(i for i in r['indicadores'] if i['chave'] == 'despesas.mes')  # noqa: E731
+        r = blocos.montar_indicadores(adm, forcar=True, ate=mes.replace(day=10))
+        self.assertEqual(val(r)['valor'], 100.0)
+        self.assertEqual(val(r)['comparacao'], 'mês anterior até o mesmo dia')
+        self.assertEqual(r['ate'], mes.replace(day=10).isoformat())
+        r = blocos.montar_indicadores(adm, forcar=True, ate=mes.replace(day=28))
+        self.assertEqual(val(r)['valor'], 150.0)
+
+    def test_endpoint_periodo(self):
+        c = APIClient()
+        c.force_authenticate(_usuario('adm', 'despesasGestor', 'Admin'))
+        self.assertEqual(c.get('/inicio/indicadores/?mes=2099-01').status_code, 400)
+        r = c.get('/inicio/indicadores/?mes=2026-10&dia=2026-10-15&forcar=1')
+        self.assertEqual(r.data['ate'], '2026-10-15')
+        # Quem não é Admin/Master: o período da URL é ignorado.
+        c.force_authenticate(_usuario('lab', 'LabGestor'))
+        r = c.get('/inicio/indicadores/?mes=2026-10&dia=2026-10-15&forcar=1')
+        self.assertEqual(r.data['ate'], timezone.localdate().isoformat())
+
+    def test_rh_marcado_como_agora(self):
+        r = blocos.montar_indicadores(_usuario('rh', 'RHGestor'), forcar=True, ate=date(2026, 10, 15))
+        rh = next(i for i in r['indicadores'] if i['chave'] == 'rh.recrutamento')
+        self.assertTrue(rh['agora'])

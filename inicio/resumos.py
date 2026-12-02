@@ -1,0 +1,218 @@
+"""
+Resumos dos BIs na página inicial (01/12/2026, 2º pedido do usuário):
+
+- BI Comercial (Admin, Master, comercialBI) e BI Produção (Admin, Master, GestorOperacoes):
+  o mês corrente, com as mesmas contas das telas /bi/comercial e /bi/producao.
+- Admin e Master escolhem o mês e, se quiserem, um dia: aí o resumo vai do dia 1º até o dia
+  escolhido (comparação com o mês anterior até o mesmo dia) e mostra os números daquele dia.
+  Os demais grupos veem sempre o mês corrente (o período da URL é ignorado).
+
+Cada seção é um endpoint (a página pede as duas em paralelo; uma lenta ou fora não segura a outra).
+O resultado fica 10 min no cache compartilhado, por período (é o mesmo para todos que podem ver).
+"""
+import logging
+import re
+import unicodedata
+from datetime import date, timedelta
+
+from django.utils import timezone
+
+from .blocos import cache_inicio
+
+logger = logging.getLogger(__name__)
+
+GRUPOS_TOTAL = ('Admin', 'Master')
+GRUPOS_COMERCIAL = GRUPOS_TOTAL + ('comercialBI',)
+GRUPOS_PRODUCAO = GRUPOS_TOTAL + ('GestorOperacoes',)
+CACHE_SEG = 10 * 60
+
+
+def _grupos(user) -> set[str]:
+    return set(user.groups.values_list('name', flat=True))
+
+
+def pode_escolher_periodo(user) -> bool:
+    return user.is_superuser or bool(_grupos(user) & set(GRUPOS_TOTAL))
+
+
+def pode_ver(user, secao: str) -> bool:
+    grupos = {'comercial': GRUPOS_COMERCIAL, 'producao': GRUPOS_PRODUCAO}.get(secao)
+    return bool(grupos) and (user.is_superuser or bool(_grupos(user) & set(grupos)))
+
+
+def periodo(user, mes: str | None, dia: str | None, hoje: date | None = None) -> dict:
+    """
+    {'ini', 'fim', 'ate', 'dia'}: `ate` é o último dia que conta (hoje no mês corrente, o dia
+    escolhido, ou o fim do mês fechado); `dia` só quando o usuário escolheu um.
+    Mês no futuro, dia fora do mês ou depois de hoje: ValueError (a tela mostra a mensagem).
+    """
+    hoje = hoje or timezone.localdate()
+    if not pode_escolher_periodo(user):
+        mes, dia = None, None
+    escolhido = None
+    if dia:
+        try:
+            escolhido = date.fromisoformat(dia)
+        except ValueError:
+            raise ValueError('Dia inválido (AAAA-MM-DD).')
+        if escolhido > hoje:
+            raise ValueError('O dia escolhido ainda não chegou.')
+        mes = mes or escolhido.strftime('%Y-%m')
+    if mes:
+        try:
+            a, m = (int(x) for x in mes.split('-'))
+            ini = date(a, m, 1)
+        except (ValueError, AttributeError):
+            raise ValueError('Mês inválido (AAAA-MM).')
+    else:
+        ini = hoje.replace(day=1)
+    if ini > hoje:
+        raise ValueError('O mês escolhido ainda não começou.')
+    fim = (ini + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+    if escolhido and not (ini <= escolhido <= fim):
+        raise ValueError('O dia escolhido não é do mês escolhido.')
+    ate = escolhido or min(fim, hoje)
+    return {'ini': ini, 'fim': fim, 'ate': ate, 'dia': escolhido}
+
+
+def _variacao(atual, anterior):
+    return round((atual - anterior) / anterior * 100, 1) if anterior else None
+
+
+def _cache(chave: str, calcular, forcar: bool):
+    cache = cache_inicio()
+    if not forcar:
+        try:
+            dados = cache.get(chave)
+        except Exception:
+            logger.warning('inicio: cache compartilhado indisponível', exc_info=True)
+            dados = None
+        if dados is not None:
+            return dados
+    dados = calcular()
+    try:
+        cache.set(chave, dados, CACHE_SEG)
+    except Exception:
+        logger.warning('inicio: cache compartilhado indisponível', exc_info=True)
+    return dados
+
+
+def _cabecalho(p: dict) -> dict:
+    return {'mes': p['ini'].strftime('%Y-%m'), 'desde': p['ini'].isoformat(), 'ate': p['ate'].isoformat(),
+            'dia': p['dia'].isoformat() if p['dia'] else None, 'calculado_em': timezone.now().isoformat()}
+
+
+# ── BI Comercial ────────────────────────────────────────────────────────────
+def comercial(p: dict, forcar: bool = False) -> dict:
+    chave = f'inicio:resumo:comercial:{p["ini"]:%Y-%m}:{p["ate"].isoformat()}'
+    return _cache(chave, lambda: _comercial(p), forcar)
+
+
+def _comercial(p: dict) -> dict:
+    """mes_diario do BI com `hoje` = último dia que conta: o anterior já vem cortado no mesmo dia.
+    Os acumulados saem dos dias até `ate` (os totais do BI pegam o mês inteiro do SGA)."""
+    from biComercial.comercial import mes_diario
+    from push.avisos_comercial import _meta_comercial_do_mes
+
+    m = mes_diario(p['ini'].strftime('%Y-%m'), hoje=p['ate'])
+    ate_dia = p['ate'].day
+    dias = [d for d in m['dias'] if d['dia'] <= ate_dia]
+
+    def soma(campo):
+        return round(sum(float(d[campo] or 0) for d in dias), 2)
+
+    acum = {c: soma(c) for c in ('valor', 'faturamento', 't', 'carregamento_t')}
+    acum['notas'] = int(sum(d['notas'] for d in dias))
+    acum['ticket'] = round(acum['valor'] / acum['t'], 2) if acum['t'] else None
+    # Clientes distintos não se somam por dia: só valem os totais do BI quando o período é o mês até hoje/fim.
+    acum['clientes'] = m['totais']['clientes'] if p['ate'] >= min(p['fim'], timezone.localdate()) else None
+    com_venda = [d for d in dias if d['notas'] or d['valor']]
+    acum['dias_com_venda'] = len(com_venda)
+    acum['media_dia'] = round(acum['valor'] / len(com_venda), 2) if com_venda else 0.0
+
+    ant = m['anterior']['mesmo_periodo']
+    meta = _meta_comercial_do_mes(p['ini']) or None
+    segs = [{'segmento': s['segmento'], 'valor': round(sum(s['valores'][:ate_dia]), 2)} for s in m['segmentos']]
+    segs = sorted((s for s in segs if s['valor']), key=lambda s: -s['valor'])
+    total_seg = sum(s['valor'] for s in segs if s['valor'] > 0) or 1
+    for s in segs:
+        s['pct'] = round(s['valor'] / total_seg * 100, 1)
+
+    dia_sel = None
+    if p['dia']:
+        d = next((x for x in m['dias'] if x['data'] == p['dia'].isoformat()), None)
+        if d:
+            dia_sel = {'data': d['data'], 'semana': d['semana'], 'valor': d['valor'], 'faturamento': d['faturamento'],
+                       't': d['t'], 'carregamento_t': d['carregamento_t'], 'notas': d['notas'], 'clientes': d['clientes'],
+                       'ticket': d['ticket'], 'anterior_valor': d['anterior_valor']}
+    melhor = max(com_venda, key=lambda x: x['valor'], default=None)
+    return {
+        **_cabecalho(p),
+        'totais': acum,
+        'anterior': {'mes': m['anterior']['mes'], 'ate': m['anterior']['ate'], 'valor': ant['valor'],
+                     'faturamento': ant['faturamento'], 'carregamento_t': ant['carregamento_t']},
+        'variacao': {'valor': _variacao(acum['valor'], ant['valor']),
+                     'faturamento': _variacao(acum['faturamento'], ant['faturamento']),
+                     'carregamento_t': _variacao(acum['carregamento_t'], ant['carregamento_t'])},
+        'meta': meta,
+        'segmentos': segs[:8],
+        'dias': [{'dia': d['dia'], 'data': d['data'], 'valor': d['valor'], 'faturamento': d['faturamento'],
+                  'futuro': d['dia'] > ate_dia} for d in m['dias']],
+        'dia_escolhido': dia_sel,
+        'melhor_dia': {'data': melhor['data'], 'valor': melhor['valor']} if melhor else None,
+        'ultima_nota': m['ultima_nota'],
+    }
+
+
+# ── BI Produção ─────────────────────────────────────────────────────────────
+def producao(p: dict, forcar: bool = False) -> dict:
+    chave = f'inicio:resumo:producao:{p["ini"]:%Y-%m}:{p["ate"].isoformat()}'
+    return _cache(chave, lambda: _producao(p), forcar)
+
+
+def _sem_turno(motivo: str) -> bool:
+    """'Turno sem programação de produção' é tempo sem turno, não quebra: a tela do BI o tira das paradas."""
+    s = unicodedata.normalize('NFKD', motivo or '').encode('ascii', 'ignore').decode()
+    return bool(re.search(r'sem\s+programa', s, re.I))
+
+
+def _producao(p: dict) -> dict:
+    """painel() do BI Produção do dia 1º até `ate` (o período de comparação ele mesmo calcula)."""
+    from biProducao import producao as bi
+
+    r = bi.painel(p['ini'], p['ate'])
+    tot, ant = r['totais'] or {}, r['anterior'] or {}
+
+    def med(d, c):
+        return d.get(c) if d else None
+
+    totais = {c: med(tot, c) for c in ('volume', 'disponibilidade', 'produtividade', 'horas_operacao',
+                                       'horas_parada', 'custo', 'custo_t', 'equipamentos', 'dias')}
+    sem_lancamento = not totais['volume']
+    dia_sel = None
+    if p['dia'] and r['serie']['escala'] == 'dia':
+        ponto = next((x for x in r['serie']['pontos'] if x['chave'] == p['dia'].isoformat()), None)
+        if ponto:
+            dia_sel = {'data': ponto['chave'], 'volume': ponto['volume'], 'horas_parada': ponto['horas_parada'],
+                       'disponibilidade': ponto['disponibilidade'], 'produtividade': ponto['produtividade']}
+    return {
+        **_cabecalho(p),
+        'comparacao': r['comparacao'],
+        'totais': totais,
+        'anterior': {c: med(ant, c) for c in ('volume', 'disponibilidade', 'produtividade', 'horas_parada', 'custo_t')},
+        # Sem produção lançada (ex.: dia 1º), "−100%" só assusta: sem variação, a tela avisa.
+        'variacao': {c: None if sem_lancamento else _variacao(totais[c] or 0, med(ant, c) or 0)
+                     for c in ('volume', 'horas_parada', 'custo_t')},
+        'sem_lancamento': sem_lancamento,
+        'por_planta': [{'chave': x['chave'], 'volume': x['volume'], 'disponibilidade': x['disponibilidade']}
+                       for x in r['por_planta'] if x['volume']],
+        'por_fabrica': [{'chave': x['chave'], 'planta': x['planta'], 'etapa': x['etapa'], 'volume': x['volume'],
+                         'disponibilidade': x['disponibilidade'], 'produtividade': x['produtividade']}
+                        for x in r['por_fabrica'] if x['volume']][:8],
+        'paradas': [{'chave': x['chave'], 'horas': x['horas'], 'ocorrencias': x['ocorrencias']}
+                    for x in r['paradas']['por_motivo'] if not _sem_turno(x['chave'])][:5],
+        'britagem': {'volume': r['britagem']['volume'], 'viagens': r['britagem']['viagens']},
+        'dias': [{'data': x['chave'], 'volume': x['volume']} for x in r['serie']['pontos']]
+        if r['serie']['escala'] == 'dia' else [],
+        'dia_escolhido': dia_sel,
+    }

@@ -14,6 +14,7 @@ Regras de um bloco:
 - Uma função que quebra some sozinha; as outras continuam (o erro vai para o log).
 """
 import logging
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -111,6 +112,24 @@ def montar(user) -> dict:
 #   titulo/rota/rota_m sobrescrevem os do registro
 CACHE_INDICADORES = 10 * 60
 
+# Período dos indicadores (01/12/2026): Admin/Master escolhem mês e dia na página; os demais, sempre hoje.
+# Cada indicador conta "até `referencia()`" (o mês dela, comparado com o mês anterior até o mesmo dia).
+# Vai por ContextVar para não mudar a assinatura (user, grupos) de todos os indicadores.
+_REFERENCIA: ContextVar = ContextVar('inicio_referencia', default=None)
+
+
+def referencia():
+    """Último dia que conta: hoje, o dia escolhido ou o fim do mês escolhido."""
+    from django.utils import timezone
+    return _REFERENCIA.get() or timezone.localdate()
+
+
+def periodo_escolhido() -> bool:
+    """True quando a referência não é hoje (Admin/Master escolheram outro mês ou dia)."""
+    from django.utils import timezone
+    ref = _REFERENCIA.get()
+    return ref is not None and ref != timezone.localdate()
+
 
 def cache_inicio():
     """Cache visto por todos os processos (site e Celery); sem ele configurado, o padrão."""
@@ -131,14 +150,19 @@ class Indicador:
     rota_m: str = ''
     grupos: frozenset = field(default_factory=frozenset)
     funcao: Callable | None = None
+    papel: str = 'gestor'
 
 
 _INDICADORES: list[Indicador] = []
 
 
-def indicador(chave: str, *, modulo: str, titulo: str, icone: str, rota: str, rota_m: str = '', grupos=()):
+def indicador(chave: str, *, modulo: str, titulo: str, icone: str, rota: str, rota_m: str = '', grupos=(),
+              papel: str = 'gestor'):
+    """`papel` separa na tela os números da área (gestor: equipe, setor, empresa) dos números da
+    própria pessoa (operador: o que ela lançou, vendeu, vistoriou). A função pode trocar o papel
+    conforme o usuário devolvendo 'papel' (ex.: o Agro mostra a equipe ao gestor e só as do vendedor a ele)."""
     def registrar(funcao):
-        _INDICADORES.append(Indicador(chave, modulo, titulo, icone, rota, rota_m, frozenset(grupos), funcao))
+        _INDICADORES.append(Indicador(chave, modulo, titulo, icone, rota, rota_m, frozenset(grupos), funcao, papel))
         return funcao
     return registrar
 
@@ -148,12 +172,21 @@ def indicadores() -> list[Indicador]:
     return list(_INDICADORES)
 
 
-def montar_indicadores(user, forcar: bool = False) -> dict:
+def montar_indicadores(user, forcar: bool = False, ate=None) -> dict:
+    """`ate`: último dia do período (None = hoje). Quem pode escolher é a view que decide."""
+    token = _REFERENCIA.set(ate)
+    try:
+        return _montar_indicadores(user, forcar)
+    finally:
+        _REFERENCIA.reset(token)
+
+
+def _montar_indicadores(user, forcar: bool) -> dict:
     from django.utils import timezone
 
     _carregar()
     cache = cache_inicio()
-    chave_cache = f'inicio:indicadores:{user.pk}'
+    chave_cache = f'inicio:indicadores:v3:{user.pk}:{referencia().isoformat()}'
     if not forcar:
         try:
             guardado = cache.get(chave_cache)
@@ -191,9 +224,12 @@ def montar_indicadores(user, forcar: bool = False) -> dict:
             'variacao': round(float(r['variacao']), 1) if r.get('variacao') is not None else None,
             'comparacao': r.get('comparacao') or '',
             'detalhe': r.get('detalhe') or '',
+            'papel': r.get('papel') or ind.papel,
+            # Situação de agora, não do período (ex.: vagas abertas): a tela avisa quando há período escolhido.
+            'agora': bool(r.get('agora')),
         })
     dados = {'indicadores': itens, 'falhas': sorted(set(falhas)), 'calculando': sorted(set(calculando)),
-             'calculado_em': timezone.now().isoformat()}
+             'calculado_em': timezone.now().isoformat(), 'ate': referencia().isoformat()}
     # Com falha, guarda por pouco tempo (o SGA costuma voltar logo); calculando, não guarda.
     if not calculando:
         try:
