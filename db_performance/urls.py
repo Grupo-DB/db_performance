@@ -61,6 +61,7 @@ urlpatterns = [
     path('comercialAgro/', include('comercialAgro.urls')),
     path('aprendizes/', include('aprendizes.urls')),
     path('uniformes/', include('uniformes.urls')),
+    path('aniversariantes/', include('aniversariantes.urls')),
     path('combustivel/', include('combustivel.urls')),
     path('conformidadeLegal/', include('conformidadeLegal.urls')),
     path('vistorias/', include('vistorias.urls')),

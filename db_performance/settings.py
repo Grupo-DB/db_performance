@@ -132,6 +132,7 @@ INSTALLED_APPS = [
     'comercialAgro',
     'aprendizes',
     'uniformes',
+    'aniversariantes',
     'combustivel',
     'conformidadeLegal',
     'vistorias',
