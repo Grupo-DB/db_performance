@@ -52,11 +52,39 @@ def resumo(request, secao):
         return Response({'detail': 'Sem acesso a este resumo.'}, status=status.HTTP_403_FORBIDDEN)
     q = request.query_params
     try:
+        recorte = resumos.recorte_de(request.user, secao, q.get('recorte'))
+    except ValueError as exc:
+        return Response({'detail': str(exc)}, status=status.HTTP_403_FORBIDDEN)
+    try:
         p = resumos.periodo(request.user, q.get('mes'), q.get('dia'))
     except ValueError as exc:
         return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     try:
-        return Response(getattr(resumos, secao)(p, forcar=q.get('forcar') == '1'))
+        return Response(getattr(resumos, secao)(p, forcar=q.get('forcar') == '1', recorte=recorte))
     except Exception:  # SGA fora: a seção mostra o aviso, o resto da página segue
         logging.getLogger(__name__).exception('inicio: resumo %s falhou', secao)
         return Response({'detail': 'Não deu para ler o SGA agora.'}, status=status.HTTP_502_BAD_GATEWAY)
+
+
+@api_view(['GET', 'PUT', 'DELETE'])
+@permission_classes([IsAuthenticated])
+def pagina(request):
+    """
+    Montagem da página inicial de quem está logado (inicio/pagina.py).
+    GET: blocos em ordem + páginas fixadas + o que dá para adicionar. PUT {"blocos"?, "fixadas"?}:
+    grava só o que vier (o que não puder ver é descartado). DELETE: volta à montagem padrão dos
+    grupos, mantendo as fixadas.
+    """
+    from rest_framework import status
+
+    from . import pagina as pg
+    if request.method == 'PUT':
+        dados = request.data or {}
+        campos = {k: dados[k] for k in ('blocos', 'fixadas') if k in dados}
+        try:
+            return Response(pg.salvar(request.user, **campos))
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    if request.method == 'DELETE':
+        return Response(pg.restaurar(request.user))
+    return Response(pg.montar(request.user))

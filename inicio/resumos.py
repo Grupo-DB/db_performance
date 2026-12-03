@@ -35,9 +35,54 @@ def pode_escolher_periodo(user) -> bool:
     return user.is_superuser or bool(_grupos(user) & set(GRUPOS_TOTAL))
 
 
+# ── Recortes (03/12/2026) ───────────────────────────────────────────────────
+# Cada bloco de BI da página inicial escolhe um recorte. Os filtros são os das telas do BI
+# (biComercial.FILTROS / biProducao.FILTROS). "Agro e Óxidos": no Comercial, os grupos de gestão
+# Calcário (o segmento Agronegócio inteiro) e Óxido (cal virgem/hidratada agrícola, que o SGA põe
+# em Construção Civil); na Produção, a fábrica CPV › FCM, onde sai o calcário agrícola — os óxidos
+# agrícolas não aparecem como produção própria nas diárias.
+RECORTES = {
+    'comercial': {
+        'total': ('Empresa toda', {}),
+        'agro': ('Agro e Óxidos', {'grupo': ['Calcario', 'Oxido']}),
+        'cc': ('Construção Civil', {'segmento': ['Construcao Civil']}),
+        'industrial': ('Industrial', {'segmento': ['Industrial']}),
+    },
+    'producao': {
+        'total': ('Empresa toda', {}),
+        'agro': ('Agro (calcário agrícola)', {'planta': ['CPV › FCM']}),
+    },
+}
+# Grupo que vê os resumos só no recorte Agro (1º grupo de página inicial; outros seguem o molde).
+GRUPO_INICIAL_AGRO = 'inicialAgro'
+
+
+def recortes_permitidos(user, secao: str) -> list[str]:
+    """Recortes do resumo que o usuário pode ver: tudo para quem já via o BI; só 'agro' para o inicialAgro."""
+    if secao not in RECORTES:
+        return []
+    grupos = {'comercial': GRUPOS_COMERCIAL, 'producao': GRUPOS_PRODUCAO}[secao]
+    meus = _grupos(user)
+    if user.is_superuser or meus & set(grupos):
+        return list(RECORTES[secao])
+    if GRUPO_INICIAL_AGRO in meus:
+        return ['agro']
+    return []
+
+
 def pode_ver(user, secao: str) -> bool:
-    grupos = {'comercial': GRUPOS_COMERCIAL, 'producao': GRUPOS_PRODUCAO}.get(secao)
-    return bool(grupos) and (user.is_superuser or bool(_grupos(user) & set(grupos)))
+    return bool(recortes_permitidos(user, secao))
+
+
+def recorte_de(user, secao: str, pedido: str | None) -> str:
+    """Recorte pedido, se permitido; sem pedido, 'total' para quem pode e o único permitido para os demais.
+    Pedido não permitido: ValueError (a view responde 403)."""
+    permitidos = recortes_permitidos(user, secao)
+    if pedido:
+        if pedido not in permitidos:
+            raise ValueError('Sem acesso a este recorte.')
+        return pedido
+    return 'total' if 'total' in permitidos else permitidos[0]
 
 
 def periodo(user, mes: str | None, dia: str | None, hoje: date | None = None) -> dict:
@@ -97,24 +142,25 @@ def _cache(chave: str, calcular, forcar: bool):
     return dados
 
 
-def _cabecalho(p: dict) -> dict:
+def _cabecalho(p: dict, secao: str = '', recorte: str = 'total') -> dict:
     return {'mes': p['ini'].strftime('%Y-%m'), 'desde': p['ini'].isoformat(), 'ate': p['ate'].isoformat(),
-            'dia': p['dia'].isoformat() if p['dia'] else None, 'calculado_em': timezone.now().isoformat()}
+            'dia': p['dia'].isoformat() if p['dia'] else None, 'calculado_em': timezone.now().isoformat(),
+            'recorte': recorte, 'recorte_rotulo': RECORTES.get(secao, {}).get(recorte, ('', {}))[0]}
 
 
 # ── BI Comercial ────────────────────────────────────────────────────────────
-def comercial(p: dict, forcar: bool = False) -> dict:
-    chave = f'inicio:resumo:comercial:{p["ini"]:%Y-%m}:{p["ate"].isoformat()}'
-    return _cache(chave, lambda: _comercial(p), forcar)
+def comercial(p: dict, forcar: bool = False, recorte: str = 'total') -> dict:
+    chave = f'inicio:resumo:comercial:{recorte}:{p["ini"]:%Y-%m}:{p["ate"].isoformat()}'
+    return _cache(chave, lambda: _comercial(p, recorte), forcar)
 
 
-def _comercial(p: dict) -> dict:
+def _comercial(p: dict, recorte: str = 'total') -> dict:
     """mes_diario do BI com `hoje` = último dia que conta: o anterior já vem cortado no mesmo dia.
     Os acumulados saem dos dias até `ate` (os totais do BI pegam o mês inteiro do SGA)."""
     from biComercial.comercial import mes_diario
     from push.avisos_comercial import _meta_comercial_do_mes
 
-    m = mes_diario(p['ini'].strftime('%Y-%m'), hoje=p['ate'])
+    m = mes_diario(p['ini'].strftime('%Y-%m'), filtros=RECORTES['comercial'][recorte][1], hoje=p['ate'])
     ate_dia = p['ate'].day
     dias = [d for d in m['dias'] if d['dia'] <= ate_dia]
 
@@ -131,7 +177,8 @@ def _comercial(p: dict) -> dict:
     acum['media_dia'] = round(acum['valor'] / len(com_venda), 2) if com_venda else 0.0
 
     ant = m['anterior']['mesmo_periodo']
-    meta = _meta_comercial_do_mes(p['ini']) or None
+    # A meta do mês é da empresa toda: num recorte, compará-la com uma parte só confundiria.
+    meta = (_meta_comercial_do_mes(p['ini']) or None) if recorte == 'total' else None
     segs = [{'segmento': s['segmento'], 'valor': round(sum(s['valores'][:ate_dia]), 2)} for s in m['segmentos']]
     segs = sorted((s for s in segs if s['valor']), key=lambda s: -s['valor'])
     total_seg = sum(s['valor'] for s in segs if s['valor'] > 0) or 1
@@ -147,7 +194,7 @@ def _comercial(p: dict) -> dict:
                        'ticket': d['ticket'], 'anterior_valor': d['anterior_valor']}
     melhor = max(com_venda, key=lambda x: x['valor'], default=None)
     return {
-        **_cabecalho(p),
+        **_cabecalho(p, 'comercial', recorte),
         'totais': acum,
         'anterior': {'mes': m['anterior']['mes'], 'ate': m['anterior']['ate'], 'valor': ant['valor'],
                      'faturamento': ant['faturamento'], 'carregamento_t': ant['carregamento_t']},
@@ -165,9 +212,9 @@ def _comercial(p: dict) -> dict:
 
 
 # ── BI Produção ─────────────────────────────────────────────────────────────
-def producao(p: dict, forcar: bool = False) -> dict:
-    chave = f'inicio:resumo:producao:{p["ini"]:%Y-%m}:{p["ate"].isoformat()}'
-    return _cache(chave, lambda: _producao(p), forcar)
+def producao(p: dict, forcar: bool = False, recorte: str = 'total') -> dict:
+    chave = f'inicio:resumo:producao:{recorte}:{p["ini"]:%Y-%m}:{p["ate"].isoformat()}'
+    return _cache(chave, lambda: _producao(p, recorte), forcar)
 
 
 def _sem_turno(motivo: str) -> bool:
@@ -176,11 +223,11 @@ def _sem_turno(motivo: str) -> bool:
     return bool(re.search(r'sem\s+programa', s, re.I))
 
 
-def _producao(p: dict) -> dict:
+def _producao(p: dict, recorte: str = 'total') -> dict:
     """painel() do BI Produção do dia 1º até `ate` (o período de comparação ele mesmo calcula)."""
     from biProducao import producao as bi
 
-    r = bi.painel(p['ini'], p['ate'])
+    r = bi.painel(p['ini'], p['ate'], filtros=RECORTES['producao'][recorte][1])
     tot, ant = r['totais'] or {}, r['anterior'] or {}
 
     def med(d, c):
@@ -196,7 +243,7 @@ def _producao(p: dict) -> dict:
             dia_sel = {'data': ponto['chave'], 'volume': ponto['volume'], 'horas_parada': ponto['horas_parada'],
                        'disponibilidade': ponto['disponibilidade'], 'produtividade': ponto['produtividade']}
     return {
-        **_cabecalho(p),
+        **_cabecalho(p, 'producao', recorte),
         'comparacao': r['comparacao'],
         'totais': totais,
         'anterior': {c: med(ant, c) for c in ('volume', 'disponibilidade', 'produtividade', 'horas_parada', 'custo_t')},

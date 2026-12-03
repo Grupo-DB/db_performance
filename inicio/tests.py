@@ -351,3 +351,91 @@ class PeriodoIndicadoresTests(TestCase):
         r = blocos.montar_indicadores(_usuario('rh', 'RHGestor'), forcar=True, ate=date(2026, 10, 15))
         rh = next(i for i in r['indicadores'] if i['chave'] == 'rh.recrutamento')
         self.assertTrue(rh['agora'])
+
+
+class PaginaInicialTests(TestCase):
+    """Página montada pelo usuário e o grupo inicialAgro (03/12/2026)."""
+
+    def setUp(self):
+        blocos.cache_inicio().clear()
+
+    def test_padrao_por_grupo(self):
+        from . import pagina
+        agro = _usuario('agro', 'inicialAgro')
+        self.assertEqual(pagina.padrao(agro)[:3], [{'tipo': 'comercial', 'recorte': 'agro'},
+                                                   {'tipo': 'producao', 'recorte': 'agro'}, {'tipo': 'pendencias'}])
+        adm = _usuario('adm', 'Admin')
+        self.assertEqual(pagina.padrao(adm)[:3], [{'tipo': 'pendencias'}, {'tipo': 'comercial', 'recorte': 'total'},
+                                                  {'tipo': 'producao', 'recorte': 'total'}])
+        lab = _usuario('lab', 'LabOperador')
+        self.assertEqual([b['tipo'] for b in pagina.padrao(lab)], ['pendencias', 'numeros', 'atalhos'])
+        self.assertNotIn('comercial', [d['tipo'] for d in pagina.disponiveis(lab)])
+        rec = {d['tipo']: [r['valor'] for r in d.get('recortes', [])] for d in pagina.disponiveis(agro)}
+        self.assertEqual(rec['comercial'], ['agro'])
+
+    def test_salvar_limpa_o_que_nao_pode(self):
+        c = APIClient()
+        agro = _usuario('agro', 'inicialAgro')
+        c.force_authenticate(agro)
+        r = c.put('/inicio/pagina/', {'blocos': [
+            {'tipo': 'atalhos'}, {'tipo': 'comercial', 'recorte': 'total'},  # total: não pode
+            {'tipo': 'comercial', 'recorte': 'agro'}, {'tipo': 'comercial', 'recorte': 'agro'},  # repetido
+            {'tipo': 'inventado'}, 'lixo', {'tipo': 'producao', 'recorte': 'agro'}]}, format='json')
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.data['personalizada'])
+        self.assertEqual(r.data['blocos'], [{'tipo': 'atalhos'}, {'tipo': 'comercial', 'recorte': 'agro'},
+                                            {'tipo': 'producao', 'recorte': 'agro'}])
+        self.assertEqual(c.get('/inicio/pagina/').data['blocos'][0], {'tipo': 'atalhos'})
+        self.assertEqual(c.put('/inicio/pagina/', {'blocos': 'x'}, format='json').status_code, 400)
+        r = c.delete('/inicio/pagina/')
+        self.assertFalse(r.data['personalizada'])
+        # Perdeu o grupo: o bloco salvo some da página.
+        c.put('/inicio/pagina/', {'blocos': [{'tipo': 'comercial', 'recorte': 'agro'}, {'tipo': 'numeros'}]}, format='json')
+        agro.groups.clear()
+        self.assertEqual(c.get('/inicio/pagina/').data['blocos'], [{'tipo': 'numeros'}])
+
+    def test_fixadas(self):
+        c = APIClient()
+        c.force_authenticate(_usuario('lab', 'LabOperador'))
+        r = c.put('/inicio/pagina/', {'fixadas': [
+            {'url': '/qualidade/analises', 'titulo': 'Análises', 'secao': 'Qualidade', 'icone': 'pi pi-list'},
+            {'url': '/qualidade/analises', 'titulo': 'repetida'}, {'url': '//fora.com'},
+            {'url': 'javascript:alert(1)'}, 'lixo']}, format='json')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual([f['url'] for f in r.data['fixadas']], ['/qualidade/analises'])
+        # Fixar não personaliza a montagem: o padrão ganha o bloco das fixadas no topo.
+        self.assertFalse(r.data['personalizada'])
+        self.assertEqual(r.data['blocos'][0], {'tipo': 'fixadas'})
+        # Salvar os blocos não mexe nas fixadas, e restaurar o padrão as mantém.
+        r = c.put('/inicio/pagina/', {'blocos': [{'tipo': 'numeros'}]}, format='json')
+        self.assertEqual((r.data['blocos'], len(r.data['fixadas'])), ([{'tipo': 'numeros'}], 1))
+        r = c.delete('/inicio/pagina/')
+        self.assertFalse(r.data['personalizada'])
+        self.assertEqual(len(r.data['fixadas']), 1)
+        self.assertEqual(c.put('/inicio/pagina/', {'fixadas': 'x'}, format='json').status_code, 400)
+
+    def test_resumo_no_recorte(self):
+        from . import resumos
+        c = APIClient()
+        c.force_authenticate(_usuario('agro', 'inicialAgro'))
+        self.assertEqual(c.get('/inicio/resumo/comercial/?recorte=total').status_code, 403)
+        visto = {}
+
+        def mes_diario(mes, filtros=None, hoje=None):
+            visto['filtros'] = filtros
+            return ResumosTests._mes_diario(None, mes, filtros, hoje)
+
+        with mock.patch('biComercial.comercial.mes_diario', mes_diario), \
+                mock.patch('push.avisos_comercial._meta_comercial_do_mes', return_value=1000):
+            r = c.get('/inicio/resumo/comercial/')  # sem recorte: o único que ele pode (agro)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(visto['filtros'], {'grupo': ['Calcario', 'Oxido']})
+        self.assertEqual((r.data['recorte'], r.data['recorte_rotulo']), ('agro', 'Agro e Óxidos'))
+        self.assertIsNone(r.data['meta'])  # meta da empresa não vale num recorte
+        with mock.patch('biProducao.producao.painel', side_effect=RuntimeError) as painel, \
+                self.assertLogs('inicio.views', level='ERROR'):
+            c.get('/inicio/resumo/producao/')
+        self.assertEqual(painel.call_args.kwargs['filtros'], {'planta': ['CPV › FCM']})
+        adm = _usuario('adm', 'Admin')
+        self.assertEqual(resumos.recorte_de(adm, 'comercial', None), 'total')
+        self.assertEqual(resumos.recortes_permitidos(adm, 'producao'), ['total', 'agro'])
