@@ -219,6 +219,69 @@ def _devolucoes_dos_itens(itens) -> pd.DataFrame:
     return dev
 
 
+# Nome do tipo de baixa como o SGA mostra na janela Liquidação. O ERP não tem tabela para
+# isso; 0, 1, 3, 4, 6 e 9 foram deduzidos dos dados (banco, caixa, bandeira) em 04/12/2026.
+TIPOS_BAIXA = {0: 'Dinheiro', 1: 'Cheque', 2: 'Dep./DOC', 3: 'Cobrança', 4: 'Tipo 4',
+               5: 'Adiant.', 6: 'Cartão', 7: 'Comp/Cred', 9: 'Tipo 9'}
+
+
+def _liquidacoes(titulos, data_inicio: str, data_fim: str, base: str) -> dict:
+    """Liquidações de cada título, em qualquer data, como a janela Liquidação do SGA (04/12/2026).
+
+    `no_periodo` marca a baixa que entrou no recebido desta consulta. Na base emissão vale
+    qualquer data. Item de recebimento sem cabeçalho (IRECREC negativo) vem sem data e
+    nunca conta. Baixa de devolução (tipo 7 em nota com devolução) vem marcada e também não conta.
+    """
+    titulos = sorted({int(t) for t in titulos if pd.notna(t)})
+    partes = []
+    for i in range(0, len(titulos), 900):
+        lote = ','.join(str(x) for x in titulos[i:i + 900])
+        partes.append(pd.read_sql(f"""
+            SELECT IR.IRECCR AS TITULO, IR.IRECCOD AS REF_ITEM, IR.IRECREC AS REF_REC,
+                   IR.IRECVALOR AS VALOR, REC.RECTIPO AS TIPO, REC.RECVALOR AS TOTAL,
+                   CAST(REC.RECDATA AS DATE) AS DATA, CAST(REC.RECDATACRED AS DATE) AS CREDITO,
+                   B.BANSIGLA AS BANCO, REC.RECBAN AS BANCOD,
+                   CASE WHEN REC.RECTIPO = 7 AND EXISTS (
+                        SELECT 1 FROM DUPLICATA DX
+                        JOIN ITEMNOTAFISCAL IDV ON IDV.INFNFCOD = DX.DUPNFCOD
+                        JOIN ITEMNOTAFISCALENTRADA EDV ON EDV.INFEINFNUM = IDV.INFNUM
+                        WHERE DX.DUPNUM = IR.IRECCR) THEN 1 ELSE 0 END AS DEVOLUCAO
+            FROM ITEMRECEBIMENTO IR
+            LEFT JOIN RECEBIMENTO REC ON REC.RECNUM = IR.IRECREC
+            LEFT JOIN BANCO B ON B.BANCOD = REC.RECBAN
+            WHERE IR.IRECCR IN ({lote})
+        """, engine))
+    if not partes:
+        return {}
+    liq = pd.concat(partes, ignore_index=True)
+    ini, fim = dt.date.fromisoformat(data_inicio), dt.date.fromisoformat(data_fim)
+    saida = {}
+    for tit, g in liq.sort_values(['DATA', 'REF_ITEM'], na_position='first').groupby('TITULO', sort=False):
+        lista = []
+        for _, x in g.iterrows():
+            data = x['DATA'] if pd.notna(x['DATA']) else None
+            tipo = int(x['TIPO']) if pd.notna(x['TIPO']) else None
+            devolucao = bool(x['DEVOLUCAO'])
+            if data is None or devolucao:
+                no_periodo = False
+            else:
+                no_periodo = True if base == 'emissao' else (ini <= data <= fim)
+            banco = (x['BANCO'] or '').strip() if isinstance(x['BANCO'], str) else ''
+            if not banco and tipo in (0, 1):
+                banco = 'CAIXA'
+            lista.append({
+                'data': _data_br(data), 'credito': _data_br(x['CREDITO'] if pd.notna(x['CREDITO']) else None),
+                'tipo': tipo, 'tipo_nome': TIPOS_BAIXA.get(tipo, f'Tipo {tipo}') if tipo is not None else 'Sem recebimento',
+                'banco': banco, 'valor': round(float(x['VALOR'] or 0), 2),
+                'total': round(float(x['TOTAL']), 2) if pd.notna(x['TOTAL']) else None,
+                'ref_rec': int(x['REF_REC']) if pd.notna(x['REF_REC']) else None,
+                'ref_item': int(x['REF_ITEM']) if pd.notna(x['REF_ITEM']) else None,
+                'devolucao': devolucao, 'no_periodo': no_periodo,
+            })
+        saida[int(tit)] = lista
+    return saida
+
+
 def _sql_devolucoes_periodo(data_inicio: str, data_fim: str, base: str = 'recebimento') -> str:
     """Devoluções do período, com quantas parcelas da venda já tinham sido pagas antes delas.
 
@@ -481,6 +544,10 @@ def relatorio_vendas_parcelas(request):
         # (título já liquidado fora do período) — ela não pertence a este relatório.
         df = df[df['RECEBIDA'] | df['EM_ABERTO']]
 
+    # Liquidações dos títulos que sobraram, numa consulta só (04/12/2026).
+    liquidacoes = _liquidacoes(df['TITULO'], data_inicio, data_fim, base) if len(df) else {}
+    totais_titulo = {int(t): float(v) for t, v in zip(df['TITULO'], df['TOTAL_TITULO'])} if len(df) else {}
+
     nomes = set(df['REPRESENTANTE']) if len(df) else set()
     if len(df_dev_periodo):
         nomes |= set(df_dev_periodo['REPRESENTANTE'])
@@ -586,6 +653,11 @@ def relatorio_vendas_parcelas(request):
             'total_cancelado': round(sum(x['valor'] for x in canceladas), 2),
             'total_recebido': total_recebido,
             **_formas(rec),
+            # Por título (chave em texto, por causa do JSON): débito e as baixas, como no SGA.
+            'titulos': {
+                str(t): {'debito': round(totais_titulo.get(t, 0.0), 2), 'liquidacoes': liquidacoes.get(t, [])}
+                for t in sorted({int(x) for x in df_rep['TITULO']})
+            } if len(df_rep) else {},
             'total_aberto': round(float(ab['VALOR_ABERTO'].sum()), 2),
             'total_vencido': round(float(ab[ab['VENCIDA']]['VALOR_ABERTO'].sum()), 2),
             'qtd_clientes': int(df_rep['CLIENTE_CODIGO'].nunique()),
