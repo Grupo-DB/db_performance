@@ -18,6 +18,7 @@ Item do SGA de cada peça (estoque, compra em andamento): procura o código do f
 Isso é sugestão: o pedido guarda o código e a descrição do fabricante, e o item do SGA só como dica.
 """
 import logging
+import json
 import re
 import shutil
 import threading
@@ -126,12 +127,106 @@ def importar(caminho_pdf, nome: str = '', fabricante: str = '', edicao: str = ''
                     logger.exception('catálogo de peças: falha no desenho de %s', codigo)
             conj = ConjuntoPecas.objects.create(catalogo=catalogo, codigo=codigo, nome=cj['nome'][:200],
                                                 pagina=cj['pagina'], desenho=desenho, marcadores=marcas, ordem=ordem)
-            for i, p in enumerate(cj['pecas']):
+            for i, p in enumerate(juntar_idiomas(cj['pecas'])):
                 pecas.append(PecaCatalogo(conjunto=conj, fig=p['fig'][:10], codigo=p['codigo'][:30],
                                           quantidade=p['qtd'][:10], descricao=p['descricao'][:300] or '-',
                                           nota=p['nota'][:200], ver=p['ver'][:30], faixas=p['faixas'], ordem=i))
         PecaCatalogo.objects.bulk_create(pecas, batch_size=500)
     return catalogo
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Catálogo bilíngue (04/12/2026): o manual da Wolf traz cada tabela em português e de novo em inglês
+# (ARRUELA / LOCKWASHER). A leitura gravava as duas como peças diferentes e a lista dobrava.
+# ---------------------------------------------------------------------------------------------------------
+
+# Só junta num conjunto em que a maioria das linhas tem "par": peça repetida por acaso (ex.: Randon com a
+# mesma figura em duas linhas) não é tabela traduzida.
+_FRACAO_MINIMA_PARES = 0.6
+
+
+def _chave_idioma(fig, codigo, qtd, faixas) -> tuple | None:
+    cod = _so_letras_numeros(codigo or '')
+    if not cod:
+        return None
+    return (str(fig or '').strip(), cod, str(qtd or '').strip(), json.dumps(faixas or [], sort_keys=True))
+
+
+def pares_de_idioma(linhas: list[tuple]) -> dict[int, int]:
+    """Recebe (fig, codigo, qtd, faixas, descricao) por linha, na ordem do catálogo.
+
+    Devolve {índice da linha repetida: índice da linha que fica}. A que fica é a PRIMEIRA (no manual da
+    Wolf, a portuguesa). Vazio quando o conjunto não parece uma tabela traduzida.
+    """
+    primeira: dict[tuple, int] = {}
+    pares: dict[int, int] = {}
+    for i, (fig, codigo, qtd, faixas, desc) in enumerate(linhas):
+        k = _chave_idioma(fig, codigo, qtd, faixas)
+        if k is None:
+            continue
+        if k in primeira and primeira[k] not in pares.values():
+            j = primeira[k]
+            if _sem_acento(desc).strip() != _sem_acento(linhas[j][4]).strip():
+                pares[i] = j
+        else:
+            primeira.setdefault(k, i)
+    if len(pares) < 2 or 2 * len(pares) < _FRACAO_MINIMA_PARES * len(linhas):
+        return {}
+    return pares
+
+
+def _nota_com_ingles(nota: str, ingles: str) -> str:
+    extra = f'EN: {ingles.strip()}'
+    if not ingles.strip() or extra.upper() in (nota or '').upper():
+        return nota or ''
+    return (f'{nota} · {extra}' if nota else extra)[:200]
+
+
+def juntar_idiomas(pecas: list[dict]) -> list[dict]:
+    """Na importação: tira as linhas repetidas em outro idioma; o nome traduzido vai para a nota."""
+    pares = pares_de_idioma([(p.get('fig'), p.get('codigo'), p.get('qtd'), p.get('faixas'), p.get('descricao', ''))
+                             for p in pecas])
+    if not pares:
+        return pecas
+    saida = [dict(p) for p in pecas]
+    for i, j in pares.items():
+        saida[j]['nota'] = _nota_com_ingles(saida[j].get('nota', ''), pecas[i].get('descricao', ''))
+    return [p for i, p in enumerate(saida) if i not in pares]
+
+
+def juntar_idiomas_catalogo(cat: CatalogoPecas, aplicar: bool = False) -> dict:
+    """Catálogo já gravado: junta os pares de idioma conjunto a conjunto.
+
+    Solicitações e kits que apontavam para a linha traduzida passam para a que fica, antes de apagá-la.
+    Sem `aplicar`, só conta o que faria.
+    """
+    from .models import ItemKitPecas, ItemSolicitacaoPecas
+    res = {'conjuntos': 0, 'conjuntos_juntados': 0, 'linhas_removidas': 0, 'referencias_movidas': 0, 'exemplos': []}
+    with transaction.atomic():
+        for cj in cat.conjuntos.prefetch_related('pecas'):
+            res['conjuntos'] += 1
+            pecas = list(cj.pecas.all())
+            pares = pares_de_idioma([(p.fig, p.codigo, p.quantidade, p.faixas, p.descricao) for p in pecas])
+            if not pares:
+                continue
+            res['conjuntos_juntados'] += 1
+            res['linhas_removidas'] += len(pares)
+            for i, j in pares.items():
+                sai, fica = pecas[i], pecas[j]
+                if len(res['exemplos']) < 5:
+                    res['exemplos'].append(f'{fica.codigo}: {fica.descricao} ← {sai.descricao}')
+                if not aplicar:
+                    continue
+                fica.nota = _nota_com_ingles(fica.nota, sai.descricao)
+                fica.save(update_fields=['nota'])
+                res['referencias_movidas'] += ItemSolicitacaoPecas.objects.filter(peca=sai).update(peca=fica)
+                res['referencias_movidas'] += ItemKitPecas.objects.filter(peca=sai).update(peca=fica)
+            if aplicar:
+                PecaCatalogo.objects.filter(pk__in=[pecas[i].pk for i in pares]).delete()
+                for ordem, p in enumerate(cj.pecas.order_by('ordem', 'id')):
+                    if p.ordem != ordem:
+                        PecaCatalogo.objects.filter(pk=p.pk).update(ordem=ordem)
+    return res
 
 
 def caminho_desenho(conjunto: ConjuntoPecas) -> Path | None:
