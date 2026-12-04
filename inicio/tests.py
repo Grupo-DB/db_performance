@@ -257,14 +257,27 @@ class ResumosTests(TestCase):
                                                     'disponibilidade': 1, 'produtividade': 5}]},
         }
         p = resumos.periodo(_usuario('adm', 'Admin'), None, hoje.isoformat())
-        with mock.patch('biProducao.producao.painel', return_value=painel):
+        carreg = [{'chave': 'FCM 01', 'volume': 30.0}, {'chave': 'FCB - FABRICA DE CAL BENEFICIADA', 'volume': 20.0},
+                  {'chave': 'FCM 03', 'volume': 10.0}]
+        with mock.patch('biProducao.producao.painel', return_value=painel), \
+                mock.patch('biProducao.estoque.carregamento_por_fabrica', return_value=carreg):
             r = resumos.producao(p)
+            agro = resumos._producao(p, 'agro')
+        self.assertEqual(r['carregamento']['total'], 60.0)
+        self.assertEqual([x['chave'] for x in agro['carregamento']['fabricas']], ['FCM 01', 'FCM 03'])
+        self.assertEqual(r['por_planta'][0]['etapas'], [{'etapa': 'FCM', 'volume': 200.0}])  # etapas da planta, p/ o tooltip
+        with mock.patch('biProducao.producao.painel', return_value=painel), \
+                mock.patch('biProducao.estoque.carregamento_por_fabrica', side_effect=RuntimeError('SGA fora')):
+            falhou = resumos._producao(p)
+        self.assertTrue(falhou['carregamento']['erro'])
+        self.assertEqual(falhou['totais']['volume'], 200.0)  # o resto do bloco não cai junto
         self.assertEqual(r['variacao']['volume'], 100.0)
         self.assertEqual(r['dia_escolhido']['volume'], 20.0)
         self.assertEqual(r['britagem']['viagens'], 3)
         self.assertEqual([x['chave'] for x in r['paradas']], ['Manutenção'])  # sem turno não é parada
         painel['totais']['volume'] = 0.0  # nada lançado ainda: sem "−100%"
-        with mock.patch('biProducao.producao.painel', return_value=painel):
+        with mock.patch('biProducao.producao.painel', return_value=painel), \
+                mock.patch('biProducao.estoque.carregamento_por_fabrica', return_value=[]):
             r = resumos._producao(p)
         self.assertTrue(r['sem_lancamento'])
         self.assertIsNone(r['variacao']['volume'])

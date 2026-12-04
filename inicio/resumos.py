@@ -53,6 +53,12 @@ RECORTES = {
         'agro': ('Agro (calcário agrícola)', {'planta': ['CPV › FCM']}),
     },
 }
+# Carregamento por fábrica (04/12/2026): sai das notas de venda, cuja fábrica é o LOCAL de estoque
+# ("FCM 01", "FCM 03"…), não a planta das diárias. A FCM do recorte Agro são os locais "FCM …".
+CARREGAMENTO_RECORTE = {
+    'total': lambda fabrica: True,
+    'agro': lambda fabrica: re.match(r'\s*FCM\b', fabrica or '', re.I) is not None,
+}
 # Grupo que vê os resumos só no recorte Agro (1º grupo de página inicial; outros seguem o molde).
 GRUPO_INICIAL_AGRO = 'inicialAgro'
 
@@ -223,6 +229,18 @@ def _sem_turno(motivo: str) -> bool:
     return bool(re.search(r'sem\s+programa', s, re.I))
 
 
+def _carregamento(p: dict, recorte: str) -> dict:
+    """Carregamento por fábrica no mesmo período; se o SGA falhar aqui, o resto do bloco continua."""
+    from biProducao import estoque
+    try:
+        filtro = CARREGAMENTO_RECORTE.get(recorte, CARREGAMENTO_RECORTE['total'])
+        linhas = [x for x in estoque.carregamento_por_fabrica(p['ini'], p['ate']) if filtro(x['chave'])]
+        return {'fabricas': linhas, 'total': round(sum(x['volume'] or 0 for x in linhas), 2), 'erro': None}
+    except Exception:  # noqa: BLE001
+        logger.exception('Carregamento por fábrica da página inicial')
+        return {'fabricas': [], 'total': None, 'erro': 'Carregamento indisponível agora (SGA).'}
+
+
 def _producao(p: dict, recorte: str = 'total') -> dict:
     """painel() do BI Produção do dia 1º até `ate` (o período de comparação ele mesmo calcula)."""
     from biProducao import producao as bi
@@ -251,11 +269,14 @@ def _producao(p: dict, recorte: str = 'total') -> dict:
         'variacao': {c: None if sem_lancamento else _variacao(totais[c] or 0, med(ant, c) or 0)
                      for c in ('volume', 'horas_parada', 'custo_t')},
         'sem_lancamento': sem_lancamento,
-        'por_planta': [{'chave': x['chave'], 'volume': x['volume'], 'disponibilidade': x['disponibilidade']}
+        'por_planta': [{'chave': x['chave'], 'volume': x['volume'], 'disponibilidade': x['disponibilidade'],
+                        'etapas': [{'etapa': f['etapa'], 'volume': f['volume']} for f in r['por_fabrica']
+                                   if f['planta'] == x['chave'] and f['volume']]}
                        for x in r['por_planta'] if x['volume']],
         'por_fabrica': [{'chave': x['chave'], 'planta': x['planta'], 'etapa': x['etapa'], 'volume': x['volume'],
                          'disponibilidade': x['disponibilidade'], 'produtividade': x['produtividade']}
                         for x in r['por_fabrica'] if x['volume']][:8],
+        'carregamento': _carregamento(p, recorte),
         'paradas': [{'chave': x['chave'], 'horas': x['horas'], 'ocorrencias': x['ocorrencias']}
                     for x in r['paradas']['por_motivo'] if not _sem_turno(x['chave'])][:5],
         'britagem': {'volume': r['britagem']['volume'], 'viagens': r['britagem']['viagens']},

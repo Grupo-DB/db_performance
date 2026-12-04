@@ -218,6 +218,22 @@ def painel(desde: date | None = None, ate: date | None = None, filtros: dict | N
     }
 
 
+def carregamento_por_fabrica(desde: date, ate: date, especie: str = 'TN') -> list[dict]:
+    """Carregamento (notas de venda que movimentam estoque) por fábrica, maior primeiro.
+
+    É a coluna Carregamento do painel(), sem ler a posição de estoque (usado na página inicial, 04/12/2026).
+    Na fVendas a venda vem positiva; o painel() a mostra com sinal de saída.
+    """
+    itens, fabricas = _cadastros()
+    ven = _ler_fluxos(desde, ate)['vendas']
+    ven = ven[ven['ESTOQUE_CODIGO'].isin(set(itens['Cod_Estoque'])) & (ven['TIPO'] == 'VENDA')]
+    ven = _rotular(ven, itens, fabricas, 'UN' if str(especie).upper() == 'UN' else 'TN')
+    if ven.empty:
+        return []
+    s = ven.groupby('FABRICA')['V'].sum().abs().sort_values(ascending=False)
+    return [{'chave': fab, 'volume': _r(v)} for fab, v in s.items() if v > 0.005]
+
+
 def materia_prima(filtros: dict | None = None) -> dict:
     """fMPEstoque: posição atual dos itens do grupo 1701 (árvore), por grupo."""
     chave = 'bi:prod:mp'
