@@ -145,6 +145,22 @@ def _sql(data_inicio: str, data_fim: str, base: str = 'recebimento') -> str:
             WHERE IR.IRECCR = CR.CRNUM
               {janela_rec}
               AND {_rec_valido('REC')}), 0) AS RECEBIDO_JANELA,
+        -- Forma do que entrou (04/12/2026): dinheiro x compensação (Comp/Cred, tipo 7 sem
+        -- devolução) x adiantamento (tipo 5) x tipo 4 (sem banco nem caixa). Mesma janela
+        -- do RECEBIDO_JANELA; na base emissão, qualquer data.
+        COALESCE((SELECT SUM(IR.IRECVALOR) FROM ITEMRECEBIMENTO IR
+            JOIN RECEBIMENTO REC ON REC.RECNUM = IR.IRECREC
+            WHERE IR.IRECCR = CR.CRNUM AND REC.RECTIPO = 7
+              {janela_rec}
+              AND {_rec_valido('REC')}), 0) AS REC_COMPENSACAO,
+        COALESCE((SELECT SUM(IR.IRECVALOR) FROM ITEMRECEBIMENTO IR
+            JOIN RECEBIMENTO REC ON REC.RECNUM = IR.IRECREC
+            WHERE IR.IRECCR = CR.CRNUM AND REC.RECTIPO = 5
+              {janela_rec}), 0)              AS REC_ADIANTAMENTO,
+        COALESCE((SELECT SUM(IR.IRECVALOR) FROM ITEMRECEBIMENTO IR
+            JOIN RECEBIMENTO REC ON REC.RECNUM = IR.IRECREC
+            WHERE IR.IRECCR = CR.CRNUM AND REC.RECTIPO = 4
+              {janela_rec}), 0)              AS REC_OUTROS,
         -- Baixa por devolução (tipo 7 em nota com devolução), em qualquer data: sai da
         -- base do título, porque o valor da parcela já vem líquido da devolução.
         COALESCE((SELECT SUM(IR.IRECVALOR) FROM ITEMRECEBIMENTO IR
@@ -279,6 +295,15 @@ def _recebido_e_saldo(df: pd.DataFrame, base: str) -> None:
     # Quantidade na mesma proporção, para a soma do cliente continuar fechando.
     df['QUANT_REC'] = (df['QUANTIDADE'] * frac_rec).round(2)
     df['QUANT_ABERTO'] = (df['QUANTIDADE'] * frac_saldo).round(2)
+    # Forma do recebido: a linha herda a mistura de baixas do título. Dinheiro é o resto
+    # (inclui, na base emissão, item de recebimento sem cabeçalho, de tipo desconhecido).
+    total_forma = entrou.where(entrou > 0.01, 1.0)
+    for col, origem in (('REC_COMP_LINHA', 'REC_COMPENSACAO'), ('REC_ADIANT_LINHA', 'REC_ADIANTAMENTO'),
+                        ('REC_OUTROS_LINHA', 'REC_OUTROS')):
+        frac = (df[origem] / total_forma).clip(lower=0, upper=1) if origem in df else 0.0
+        df[col] = (df['VALOR_REC'] * frac).round(2)
+    df['REC_DINHEIRO_LINHA'] = (df['VALOR_REC'] - df['REC_COMP_LINHA'] - df['REC_ADIANT_LINHA']
+                                - df['REC_OUTROS_LINHA']).clip(lower=0).round(2)
     df['RECEBIDA'] = df['RECEBIDA'] & (df['VALOR_REC'] > 0.004)
     # Em aberto: título com saldo. Pode ser a mesma parcela que recebeu parte no período.
     df['EM_ABERTO'] = (df['RECEBIDO_TITULO'] < df['TOTAL_TITULO'] - 0.01) & (df['VALOR_ABERTO'] > 0.004)
@@ -449,6 +474,10 @@ def relatorio_vendas_parcelas(request):
                 if r['RECEBIDA']:
                     linha = dict(base_linha, valor=float(r['VALOR_REC']), quantidade=float(r['QUANT_REC']),
                                  parcial=bool(r['VALOR_REC'] < r['VALOR'] - 0.01))
+                    linha['rec_dinheiro'] = float(r['REC_DINHEIRO_LINHA'])
+                    linha['rec_compensacao'] = float(r['REC_COMP_LINHA'])
+                    linha['rec_adiantamento'] = float(r['REC_ADIANT_LINHA'])
+                    linha['rec_outros'] = float(r['REC_OUTROS_LINHA'])
                     # Base emissão: título quitado sem recebimento datável no ERP.
                     linha['data_recebimento'] = _data_br(r['DATA_RECEBIMENTO']) or 'sem data'
                     recebidas.append(linha)
@@ -516,6 +545,7 @@ def relatorio_vendas_parcelas(request):
             'canceladas': canceladas,
             'total_cancelado': round(sum(x['valor'] for x in canceladas), 2),
             'total_recebido': total_recebido,
+            **_formas(rec),
             'total_aberto': round(float(ab['VALOR_ABERTO'].sum()), 2),
             'total_vencido': round(float(ab[ab['VENCIDA']]['VALOR_ABERTO'].sum()), 2),
             'qtd_clientes': int(df_rep['CLIENTE_CODIGO'].nunique()),
@@ -541,6 +571,7 @@ def relatorio_vendas_parcelas(request):
             'cancelado': round(sum(r['total_cancelado'] for r in representantes), 2),
             'canceladas': sum(len(r['canceladas']) for r in representantes),
             'recebido': round(sum(r['total_recebido'] for r in representantes), 2),
+            **{k: round(sum(r[k] for r in representantes), 2) for k in _CHAVES_FORMA},
             'aberto': round(sum(r['total_aberto'] for r in representantes), 2),
             'vencido': round(sum(r['total_vencido'] for r in representantes), 2),
             'representantes': len(representantes),
@@ -552,8 +583,18 @@ def relatorio_vendas_parcelas(request):
     })
 
 
+_CHAVES_FORMA = ('rec_dinheiro', 'rec_compensacao', 'rec_adiantamento', 'rec_outros')
+
+
+def _formas(rec: pd.DataFrame) -> dict:
+    """Recebido do representante separado por forma de baixa (04/12/2026)."""
+    cols = ('REC_DINHEIRO_LINHA', 'REC_COMP_LINHA', 'REC_ADIANT_LINHA', 'REC_OUTROS_LINHA')
+    return {k: round(float(rec[c].sum()), 2) if len(rec) else 0.0 for k, c in zip(_CHAVES_FORMA, cols)}
+
+
 def _totais_vazios():
     return {
+        'rec_dinheiro': 0.0, 'rec_compensacao': 0.0, 'rec_adiantamento': 0.0, 'rec_outros': 0.0,
         'comissao': 0.0, 'recebido': 0.0, 'aberto': 0.0, 'vencido': 0.0, 'representantes': 0,
         'estorno_devolucao': 0.0, 'devolvido': 0.0, 'devolucoes': 0, 'cancelado': 0.0, 'canceladas': 0,
         'clientes': 0, 'notas': 0, 'parcelas_recebidas': 0, 'parcelas_abertas': 0,

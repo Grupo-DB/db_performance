@@ -59,3 +59,33 @@ class RecebidoESaldoTests(SimpleTestCase):
         df = _df(RECEBIDO_JANELA=0.0)
         _recebido_e_saldo(df, 'emissao')
         self.assertAlmostEqual(df.iloc[0]['VALOR_REC'], 38324.36)
+
+
+class FormaDoRecebidoTests(SimpleTestCase):
+    """Dinheiro x compensação x adiantamento x tipo 4 (04/12/2026)."""
+
+    def test_novembro_do_186864_separa_adiantamento_e_compensacao(self):
+        # 03/11/2026: Adiant. 1.500 + Comp/Cred 7.378,57; nenhum dinheiro.
+        df = _df(RECEBIDO_JANELA=8878.57, RECEBIDO_TITULO=38324.36,
+                 REC_COMPENSACAO=7378.57, REC_ADIANTAMENTO=1500.0, REC_OUTROS=0.0)
+        _recebido_e_saldo(df, 'recebimento')
+        r = df.iloc[0]
+        self.assertAlmostEqual(r['VALOR_REC'], 8878.57)
+        self.assertAlmostEqual(r['REC_COMP_LINHA'], 7378.57)
+        self.assertAlmostEqual(r['REC_ADIANT_LINHA'], 1500.0)
+        self.assertAlmostEqual(r['REC_DINHEIRO_LINHA'], 0.0)
+
+    def test_titulo_com_duas_notas_divide_a_forma_na_mesma_proporcao(self):
+        # Título 291563: 9.750 em duas notas de 4.875; setembro teve Dep./DOC 2.000 e Comp 2.875 (hipotético).
+        df = _df(VALOR=4875.0, TOTAL_TITULO=9750.0, RECEBIDO_TITULO=4875.0, RECEBIDO_JANELA=4875.0,
+                 REC_COMPENSACAO=2875.0, REC_ADIANTAMENTO=0.0, REC_OUTROS=0.0)
+        _recebido_e_saldo(df, 'recebimento')
+        r = df.iloc[0]
+        self.assertAlmostEqual(r['VALOR_REC'], 2437.5)
+        self.assertAlmostEqual(r['REC_COMP_LINHA'], 1437.5)
+        self.assertAlmostEqual(r['REC_DINHEIRO_LINHA'], 1000.0)
+
+    def test_sem_as_colunas_tudo_e_dinheiro(self):
+        df = _df()
+        _recebido_e_saldo(df, 'recebimento')
+        self.assertAlmostEqual(df.iloc[0]['REC_DINHEIRO_LINHA'], df.iloc[0]['VALOR_REC'])
