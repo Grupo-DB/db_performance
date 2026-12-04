@@ -223,6 +223,24 @@ class SolicitacoesTests(TestCase):
         self.assertEqual([p['codigo'] for p in r], ['218004461'])
         self.assertEqual(r[0]['conjunto_codigo'], '2A300 00.0')
 
+    def test_busca_codigo_com_letras_e_hifen(self):
+        """04/12/2026: código da Wolf ("WA-665") não era achado — só o formato Randon contava como código."""
+        wolf = CatalogoPecas.objects.create(nome='PERFURATRIZ WOLF', fabricante='Wolf')
+        cj = ConjuntoPecas.objects.create(catalogo=wolf, codigo='W-10', nome='MOTOR', pagina=5)
+        for fig, cod, desc in (('1', 'WA-668', 'PARAFUSO'), ('2', 'WA-665', 'ARRUELA'),
+                               ('3', 'WA-6650', 'ARRUELA LISA'), ('4', 'WA-2839', 'PORCA')):
+            PecaCatalogo.objects.create(conjunto=cj, fig=fig, codigo=cod, quantidade='1', descricao=desc)
+        url = f'{BASE}catalogos/{wolf.id}/busca/'
+        for q in ('WA-665', 'wa665', 'WA 665', 'wa-665'):
+            r = self.cli(self.oficina).get(url, {'q': q}).data
+            self.assertEqual([p['codigo'] for p in r], ['WA-665', 'WA-6650'], q)
+        # Por código primeiro, depois pela descrição.
+        self.assertEqual([p['codigo'] for p in self.cli(self.oficina).get(url, {'q': '2839'}).data], ['WA-2839'])
+        self.assertEqual([p['codigo'] for p in self.cli(self.oficina).get(url, {'q': 'arruela'}).data],
+                         ['WA-665', 'WA-6650'])
+        # Palavra sem número não procura no código.
+        self.assertEqual([p['codigo'] for p in self.cli(self.oficina).get(url, {'q': 'porca'}).data], ['WA-2839'])
+
     def test_fluxo_da_solicitacao(self):
         EquipamentoPecas.objects.create(equipamento=528, catalogo=self.cat, serie=280)
         dados = {'equipamento': 528, 'urgente': True, 'observacao': 'Parado',

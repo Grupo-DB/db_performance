@@ -609,30 +609,44 @@ def _sem_acento(s: str) -> str:
     return ''.join(ch for ch in unicodedata.normalize('NFD', s or '') if unicodedata.category(ch) != 'Mn').upper()
 
 
+def _so_letras_numeros(s: str) -> str:
+    return re.sub(r'[^0-9A-Z]', '', _sem_acento(s))
+
+
 def buscar(catalogo: CatalogoPecas, termo: str, serie: int | None = None, limite: int = 80) -> list[dict]:
-    """Busca por código (com ou sem o V) ou por palavras da descrição, no catálogo todo."""
+    """Busca por código ou por palavras da descrição, no catálogo todo.
+
+    04/12/2026: o código valia só no formato da Randon (V + números); "WA-665" da Wolf caía na
+    busca por descrição e não achava nada. Agora o código é comparado sem hífen/espaço/ponto
+    ("WA-665" = "wa665" = "WA 665") em qualquer catálogo, e os achados por código vêm antes dos
+    achados pela descrição. No formato Randon o "V" da frente continua opcional.
+    """
     termo = (termo or '').strip()
     if len(termo) < 2:
         return []
-    qs = PecaCatalogo.objects.filter(conjunto__catalogo=catalogo).select_related('conjunto')
     palavras = _sem_acento(termo).split()
-    cod = re.sub(r'\s+', '', termo.upper())
-    if re.fullmatch(r'V?\d{4,13}[A-Z]?', cod):
-        qs = qs.filter(codigo__icontains=cod.lstrip('V'))
-    else:
-        for w in palavras:
-            qs = qs.filter(descricao__icontains=w) if w.isascii() else qs
-    out = []
-    for p in qs[: limite * 3]:
+    cod = _so_letras_numeros(termo)
+    randon = bool(re.fullmatch(r'V?\d{4,13}[A-Z]?', cod))
+    alvo = cod.lstrip('V') if randon else cod
+    # Código só quando há algum dígito: "porca" não pode achar código que contenha "PORCA".
+    por_codigo_ativo = len(alvo) >= 2 and any(c.isdigit() for c in alvo)
+    por_codigo, por_descricao = [], []
+    qs = PecaCatalogo.objects.filter(conjunto__catalogo=catalogo).select_related('conjunto')
+    for p in qs.iterator(chunk_size=2000):
         if not pc.vale_para_serie(p.faixas, serie):
             continue
-        if not re.fullmatch(r'V?\d{4,13}[A-Z]?', cod):
-            desc = _sem_acento(p.descricao + ' ' + p.nota)
-            if not all(w in desc for w in palavras):
+        if por_codigo_ativo:
+            c = _so_letras_numeros(p.codigo)
+            if alvo in (c.lstrip('V') if randon else c):
+                por_codigo.append(p)
                 continue
-        out.append(p)
-        if len(out) >= limite:
+        if not randon:
+            desc = _sem_acento(f'{p.descricao} {p.nota}')
+            if all(w in desc for w in palavras):
+                por_descricao.append(p)
+        if len(por_codigo) >= limite:
             break
+    out = (por_codigo + por_descricao)[:limite]
     sga = sugestoes_sga([p.codigo for p in out])
     return [{**_peca_dict(p, sga), 'conjunto_id': p.conjunto_id, 'conjunto_codigo': p.conjunto.codigo,
              'conjunto_nome': p.conjunto.nome} for p in out]
