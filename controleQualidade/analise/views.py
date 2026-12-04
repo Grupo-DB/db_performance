@@ -1033,10 +1033,8 @@ class AnaliseViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'], url_path='calcs')
     def calcs(self, request):
-        analises = Analise.objects.all()
-        serializer = self.get_serializer(analises, many=True)
-        serializer.analises = serializer.data
-        df = pd.DataFrame(serializer.analises)
+        # 04/12/2026: serializava TODAS as análises num DataFrame que ninguém usava (~44 s em
+        # produção). As contagens abaixo sempre vieram do banco.
         total_aprovadas = Analise.objects.filter(aprovada=True).count()
         total_abertas = Analise.objects.filter(finalizada=False).count()
         total_laudos = Analise.objects.filter(laudo=True).count()

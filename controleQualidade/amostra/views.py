@@ -256,15 +256,21 @@ class AmostraViewSet(viewsets.ModelViewSet):
     
     @action(detail=False, methods=['get'], url_path='calcs')
     def calcs(self, request):
-        amostras = Amostra.objects.all()
-        serializer = self.get_serializer(amostras, many=True)
-        serializer.amostras = serializer.data
+        # 04/12/2026: antes serializava TODAS as amostras (com imagens, derivadas…) só para
+        # contar 4 campos — ~21 s em produção, cartões do painel de Qualidade em esqueleto.
+        # Agora conta no banco. Mesmo resultado do value_counts() de antes: ignora nulos e
+        # vem do maior para o menor.
+        from django.db.models import Count
 
-        df = pd.DataFrame(serializer.amostras)
-        total_por_finalidade = df['finalidade'].value_counts().to_dict()
-        total_por_material = df['material'].value_counts().to_dict()
-        total_por_fornecedor = df['fornecedor'].value_counts().to_dict()
-        total_por_local_coleta = df['local_coleta'].value_counts().to_dict()
+        def contar(campo):
+            linhas = (Amostra.objects.exclude(**{f'{campo}__isnull': True})
+                      .values(campo).annotate(n=Count('id')).order_by('-n'))
+            return {r[campo]: r['n'] for r in linhas}
+
+        total_por_finalidade = contar('finalidade')
+        total_por_material = contar('material')
+        total_por_fornecedor = contar('fornecedor')
+        total_por_local_coleta = contar('local_coleta')
 
         # Cálculos via ORM para evitar dependência de campos não serializados (write_only)
         total_amostras = Amostra.objects.count()
