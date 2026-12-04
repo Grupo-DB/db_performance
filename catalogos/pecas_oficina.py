@@ -172,7 +172,22 @@ def pares_de_idioma(linhas: list[tuple]) -> dict[int, int]:
             primeira.setdefault(k, i)
     if len(pares) < 2 or 2 * len(pares) < _FRACAO_MINIMA_PARES * len(linhas):
         return {}
-    return pares
+    # Fica a linha em português; se o inglês veio antes ("REDUCTION" / "REDUÇÃO"), inverte o par.
+    return {(j if _parece_portugues(linhas[i][4]) and not _parece_portugues(linhas[j][4]) else i):
+            (i if _parece_portugues(linhas[i][4]) and not _parece_portugues(linhas[j][4]) else j)
+            for i, j in pares.items()}
+
+
+_PALAVRAS_PT = re.compile(r'\b(DE|DO|DA|DOS|DAS|COM|PARA|PARAFUSO|ARRUELA|PORCA|MANGUEIRA|SUPORTE|CONJUNTO|TAMPA|'
+                          r'ANEL|BUCHA|PINO|CILINDRO|VALVULA|MOTOR|BOMBA|FILTRO|CHAPA|PAINEL|ADAPTADOR|ABRACADEIRA)\b')
+
+
+def _parece_portugues(desc: str) -> bool:
+    import unicodedata
+    texto = unicodedata.normalize('NFD', desc or '')
+    if any(unicodedata.category(c) == 'Mn' for c in texto):
+        return True
+    return bool(_PALAVRAS_PT.search(_sem_acento(desc)))
 
 
 def _nota_com_ingles(nota: str, ingles: str) -> str:

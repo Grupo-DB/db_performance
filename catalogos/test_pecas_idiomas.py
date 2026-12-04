@@ -26,6 +26,13 @@ class JuntarIdiomasTests(TestCase):
                          [('WA-668', 'PARAFUSO', 'EN: BOLT'), ('WA-665', 'ARRUELA', 'EN: LOCKWASHER'),
                           ('WA-2840', 'ADAPTADOR', 'EN: ADAPTER'), ('WA-2839', 'PORCA', 'EN: NUT')])
 
+    def test_fica_a_linha_em_portugues_mesmo_se_vier_depois(self):
+        linhas = [{'fig': f, 'codigo': c, 'qtd': q, 'descricao': d, 'nota': '', 'faixas': []}
+                  for f, c, q, d in [('1', 'A-1', '1', 'REDUCTION'), ('2', 'A-2', '1', 'PARAFUSO'),
+                                     ('1', 'A-1', '1', 'REDUÇÃO'), ('2', 'A-2', '1', 'BOLT')]]
+        self.assertEqual([(p['codigo'], p['descricao'], p['nota']) for p in po.juntar_idiomas(linhas)],
+                         [('A-2', 'PARAFUSO', 'EN: BOLT'), ('A-1', 'REDUÇÃO', 'EN: REDUCTION')])
+
     def test_randon_com_uma_repeticao_nao_junta(self):
         """Mesma figura/código em duas linhas num conjunto comum não é tradução."""
         linhas = [{'fig': '1', 'codigo': '218004461', 'qtd': '01', 'descricao': 'CAPO', 'nota': '', 'faixas': []},
