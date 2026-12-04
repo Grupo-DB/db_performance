@@ -89,3 +89,36 @@ class FormaDoRecebidoTests(SimpleTestCase):
         df = _df()
         _recebido_e_saldo(df, 'recebimento')
         self.assertAlmostEqual(df.iloc[0]['REC_DINHEIRO_LINHA'], df.iloc[0]['VALOR_REC'])
+
+
+class PesoDaParcelaTests(SimpleTestCase):
+    """Boletos de valores diferentes na mesma nota (04/12/2026)."""
+
+    def _peso(self, **kw):
+        from comissoes.relatorio_parcelas import _peso_parcela
+        df = pd.DataFrame([kw])
+        return float(_peso_parcela(df, pd.Series([kw.get('PARTOT', 1)]).replace(0, 1)).iloc[0])
+
+    def test_boletos_desiguais_usam_o_valor_do_titulo(self):
+        # NF 776269: 450 mil em 3 parcelas, a 1ª de 225 mil.
+        self.assertAlmostEqual(self._peso(TOTAL_TITULO=225000.0, SOMA_TITULOS_NOTA=450000.0, PARTOT=3), 0.5)
+
+    def test_fatura_de_varias_notas_fica_como_antes(self):
+        # Títulos 238248..51: 4 × 30 mil para as NFs 746392 (96 mil) e 746393 (24 mil).
+        peso = self._peso(TOTAL_TITULO=30000.0, SOMA_TITULOS_NOTA=120000.0, PARTOT=4)
+        self.assertAlmostEqual(96000 * peso, 24000.0)
+
+    def test_sem_soma_volta_para_partes_iguais(self):
+        self.assertAlmostEqual(self._peso(TOTAL_TITULO=100.0, SOMA_TITULOS_NOTA=None, PARTOT=4), 0.25)
+
+    def test_boleto_da_proxima_carga_ainda_nao_criado(self):
+        # Nota de 450 mil com só o 1º boleto (150 mil) criado: fica com 1/3, não com a nota inteira.
+        peso = self._peso(TOTAL_TITULO=150000.0, SOMA_TITULOS_NOTA=150000.0, TOTAL_NF_GERAL=450000.0,
+                          QTD_TITULOS_NOTA=1, PARTOT=3)
+        self.assertAlmostEqual(peso, 1 / 3)
+
+    def test_titulo_unico_menor_que_a_nota_fica_inteiro(self):
+        # NF 776324: 400,5 mil, título único de 356 mil (todos os títulos criados).
+        peso = self._peso(TOTAL_TITULO=356000.0, SOMA_TITULOS_NOTA=356000.0, TOTAL_NF_GERAL=400500.0,
+                          QTD_TITULOS_NOTA=1, PARTOT=1)
+        self.assertAlmostEqual(peso, 1.0)

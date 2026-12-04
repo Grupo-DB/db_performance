@@ -167,7 +167,19 @@ def _sql(data_inicio: str, data_fim: str, base: str = 'recebimento') -> str:
             JOIN RECEBIMENTO REC ON REC.RECNUM = IR.IRECREC
             WHERE IR.IRECCR = CR.CRNUM
               AND NOT {_rec_valido('REC')}), 0) AS BAIXA_DEVOLUCAO,
-        CR.CRTOTAL                           AS TOTAL_TITULO
+        CR.CRTOTAL                           AS TOTAL_TITULO,
+        -- Soma dos títulos da nota: o peso desta parcela é CRTOTAL ÷ essa soma (04/12/2026).
+        -- Boleto criado por carga (simples faturamento) nem sempre tem o mesmo valor.
+        (SELECT SUM(CR2.CRTOTAL) FROM DUPLICATA D2
+            JOIN CONTARECEBER CR2 ON CR2.CRNUM = D2.DUPNUM
+            WHERE D2.DUPNFCOD = NF.NFCOD)    AS SOMA_TITULOS_NOTA,
+        (SELECT COUNT(*) FROM DUPLICATA D2
+            JOIN CONTARECEBER CR2 ON CR2.CRNUM = D2.DUPNUM
+            WHERE D2.DUPNFCOD = NF.NFCOD)    AS QTD_TITULOS_NOTA,
+        -- Total da nota (todos os itens): divisor quando falta título (boleto de carga que
+        -- ainda não foi criado), para não jogar a nota inteira nos boletos que já existem.
+        (SELECT SUM(I2.INFTOTAL) FROM ITEMNOTAFISCAL I2
+            WHERE I2.INFNFCOD = NF.NFCOD)    AS TOTAL_NF_GERAL
     FROM NOTAFISCAL NF
     JOIN CLIENTE CLI          ON CLICOD = NF.NFCLI
     JOIN ITEMNOTAFISCAL       ON INFNFCOD = NF.NFCOD
@@ -309,6 +321,33 @@ def _recebido_e_saldo(df: pd.DataFrame, base: str) -> None:
     df['EM_ABERTO'] = (df['RECEBIDO_TITULO'] < df['TOTAL_TITULO'] - 0.01) & (df['VALOR_ABERTO'] > 0.004)
 
 
+def _peso_parcela(df: pd.DataFrame, partot: pd.Series) -> pd.Series:
+    """Fração do item que cabe a esta parcela (04/12/2026).
+
+    Antes era sempre 1 ÷ número de parcelas. Isso erra quando os boletos da nota têm
+    valores diferentes. Acontece na nota de simples faturamento, em que o boleto sai a cada
+    carga (NF 776269: R$ 450 mil em 3 parcelas, a 1ª de R$ 225 mil aparecia como R$ 150 mil).
+    Agora o peso é o valor do título ÷ a soma dos títulos da nota. Título que junta várias
+    notas (fatura) dá o mesmo resultado de antes, porque todas as parcelas da fatura têm as
+    mesmas notas. Enquanto o boleto da próxima carga não existe (menos títulos que parcelas),
+    o divisor não fica menor que o total da nota: os boletos já criados ficam só com a parte deles. Sem a soma (coluna
+    ausente ou zero), volta ao 1 ÷ parcelas.
+    """
+    igual = 1.0 / partot
+    if 'SOMA_TITULOS_NOTA' not in df:
+        return igual
+    soma = pd.to_numeric(df['SOMA_TITULOS_NOTA'], errors='coerce')
+    if 'TOTAL_NF_GERAL' in df and 'QTD_TITULOS_NOTA' in df:
+        # Boleto de carga ainda não criado (menos títulos que parcelas): o divisor é o maior
+        # entre a soma dos títulos e o total da nota. Com todos os títulos criados vale a
+        # soma, mesmo menor que a nota (NF 776324: título único de 356 mil numa nota de 400,5 mil).
+        falta = pd.to_numeric(df['QTD_TITULOS_NOTA'], errors='coerce').fillna(0) < partot
+        maior = pd.concat([soma, pd.to_numeric(df['TOTAL_NF_GERAL'], errors='coerce')], axis=1).max(axis=1)
+        soma = soma.where(~falta, maior)
+    ok = soma.notna() & (soma > 0.01)
+    return (df['TOTAL_TITULO'] / soma.where(ok, 1.0)).where(ok, igual).clip(lower=0, upper=1)
+
+
 def _nome_rep(serie: pd.Series) -> pd.Series:
     nomes = serie.fillna('').str.strip().str.upper()
     return nomes.where(nomes != '', '(SEM REPRESENTANTE)')
@@ -401,9 +440,10 @@ def relatorio_vendas_parcelas(request):
                 quants.append(0.0)
         df['DEVOLVIDO'] = valores
         df['QUANT_DEVOLVIDA_NOTA'] = quants
-    df['VALOR'] = ((df['TOTAL_NOTA'] - df['DEVOLVIDO']).clip(lower=0) / partot).round(2)
-    df['QUANTIDADE'] = ((df['QUANT_NOTA'] - df['QUANT_DEVOLVIDA_NOTA']).clip(lower=0) / partot).round(2)
-    df['DEVOLVIDO_PARCELA'] = (df['DEVOLVIDO'] / partot).round(2)
+    peso = _peso_parcela(df, partot)
+    df['VALOR'] = ((df['TOTAL_NOTA'] - df['DEVOLVIDO']).clip(lower=0) * peso).round(2)
+    df['QUANTIDADE'] = ((df['QUANT_NOTA'] - df['QUANT_DEVOLVIDA_NOTA']).clip(lower=0) * peso).round(2)
+    df['DEVOLVIDO_PARCELA'] = (df['DEVOLVIDO'] * peso).round(2)
     # Item devolvido por inteiro: a parcela não tem mais o que receber nem o que comissionar.
     df = df[df['VALOR'] > 0.004].copy()
     _recebido_e_saldo(df, base)
