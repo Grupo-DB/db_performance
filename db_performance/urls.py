@@ -5,7 +5,7 @@ from django.conf import settings
 from django.conf.urls.static import static
 
 
-from whatsapp.legal_views import PoliticaPrivacidadeView, TermosUsoView
+from whatsapp.legal_views import PoliticaPrivacidadeView, PrivacidadeAppView, TermosUsoView
 
 urlpatterns = [
     path('admin/', admin.site.urls),
@@ -14,6 +14,8 @@ urlpatterns = [
     # esse canal, e porque a URL aparece para o usuário final no diálogo do WhatsApp.
     path('privacidade/', PoliticaPrivacidadeView.as_view(), name='legal-privacidade'),
     path('termos/', TermosUsoView.as_view(), name='legal-termos'),
+    # Política do aplicativo DB Manager (App Store / Play), 04/12/2026.
+    path('privacidade-app/', PrivacidadeAppView.as_view(), name='legal-privacidade-app'),
     #path('auth/', include('autenticacoes.urls')),
     path('management/', include('avaliacoes.management.urls')),
     path('datacalc/', include('avaliacoes.datacalc.urls')),

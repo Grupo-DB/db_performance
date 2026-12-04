@@ -1,0 +1,191 @@
+{% extends "legal/_base_legal.html" %}
+{% comment %}
+Política de privacidade do aplicativo DB Manager (iOS e Android) — 04/12/2026.
+Exigida pela App Store (URL de privacidade e de suporte da ficha). A política de
+privacidade.html continua sendo a do canal de WhatsApp; esta cobre o app.
+Se o app passar a usar outro recurso do aparelho ou outro serviço externo, atualize
+a seção 3 / 6 E as respostas de "Privacidade do app" no App Store Connect e na Play.
+{% endcomment %}
+
+{% block titulo %}Privacidade do aplicativo DB Manager{% endblock %}
+{% block titulo_pagina %}Política de Privacidade do aplicativo DB Manager{% endblock %}
+
+{% block conteudo %}
+
+<h2>1. Quem trata os seus dados</h2>
+<p>
+    Esta política descreve como a <strong>{{ razao_social }}</strong>, inscrita no
+    CNPJ sob o nº {{ cnpj }}, com sede em {{ endereco }} (doravante "{{ empresa_nome }}", "nós"),
+    trata dados pessoais no <strong>aplicativo DB Manager</strong>, para iPhone, iPad e Android,
+    e na versão web do mesmo sistema.
+</p>
+<p>
+    Atuamos como <strong>controladora</strong> desses dados, nos termos da Lei nº 13.709/2018
+    (Lei Geral de Proteção de Dados — LGPD).
+</p>
+
+<h2>2. A quem o aplicativo se destina</h2>
+<p>
+    O DB Manager é uma ferramenta de trabalho de uso <strong>exclusivo de colaboradores
+    autorizados</strong> da {{ empresa_nome }}. Não há cadastro aberto: a conta de cada pessoa
+    é criada pela empresa, e cada uma vê apenas os módulos e as informações liberados para o
+    seu perfil de acesso.
+</p>
+<p>
+    As conversas com clientes pelo WhatsApp, atendidas por meio do aplicativo, seguem a
+    <a href="{% url 'legal-privacidade' %}">Política de Privacidade do canal de WhatsApp</a>.
+</p>
+
+<h2>3. Quais dados o aplicativo trata</h2>
+<table>
+    <thead>
+        <tr><th>Dado</th><th>Quando e por quê</th></tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td>Dados da conta</td>
+            <td>Nome, e-mail, usuário, setor e grupos de acesso, cadastrados pela empresa.
+                Servem para o login e para definir o que cada pessoa pode ver e fazer.</td>
+        </tr>
+        <tr>
+            <td>Informações de trabalho</td>
+            <td>O que você lança ou consulta no sistema: análises, pedidos, despesas, avaliações,
+                tarefas, abastecimentos e demais registros, com a data e o autor de cada alteração.</td>
+        </tr>
+        <tr>
+            <td>Fotos e arquivos</td>
+            <td>Somente quando você tira uma foto ou escolhe um arquivo da galeria para anexar
+                (amostras, ensaios, vistorias, despesas, réguas de tanque, mensagens).</td>
+        </tr>
+        <tr>
+            <td>Áudio</td>
+            <td>Somente enquanto você grava uma mensagem de voz na Central de WhatsApp.</td>
+        </tr>
+        <tr>
+            <td>Localização</td>
+            <td>Somente no momento em que você usa o recurso, com o app aberto: check-in de visitas,
+                posição no mapa da Prospecção do Comercial Agro e ponto do abastecimento no
+                Combustível. A posição fica gravada junto com aquele registro.
+                <strong>O aplicativo não acompanha a sua localização em segundo plano.</strong></td>
+        </tr>
+        <tr>
+            <td>Identificador de notificações</td>
+            <td>Um código gerado pela Apple ou pelo Google para o seu aparelho, usado só para
+                entregar avisos de tarefas, aprovações e prazos.</td>
+        </tr>
+        <tr>
+            <td>Registros técnicos</td>
+            <td>Endereço IP, data e hora e a página acessada, gravados pelo servidor para
+                segurança e diagnóstico de falhas.</td>
+        </tr>
+    </tbody>
+</table>
+<p>
+    O aplicativo <strong>não</strong> acessa seus contatos, calendário, dados de saúde ou
+    pagamentos; <strong>não</strong> exibe publicidade; <strong>não</strong> usa ferramentas de
+    rastreamento ou de análise de uso de terceiros; e <strong>não</strong> vende dados nem os
+    usa para acompanhar você em outros aplicativos e sites.
+</p>
+<p>
+    No aparelho, o aplicativo guarda o necessário para funcionar: a sessão de login, o nome de
+    usuário (se você marcar "lembrar usuário") e preferências de tela.
+</p>
+
+<h2>4. Para que usamos</h2>
+<ul>
+    <li>Permitir o acesso seguro ao sistema e controlar as permissões de cada pessoa;</li>
+    <li>Executar as rotinas de trabalho de cada área (qualidade, produção, vendas, pessoas,
+        suprimentos, financeiro e manutenção);</li>
+    <li>Avisar sobre tarefas, aprovações e prazos;</li>
+    <li>Manter o histórico e a rastreabilidade dos registros, como exigem as normas de
+        qualidade e a legislação;</li>
+    <li>Proteger o sistema contra acessos indevidos e corrigir falhas.</li>
+</ul>
+
+<h2>5. Com que base legal tratamos</h2>
+<p>
+    Tratamos esses dados para a execução do contrato de trabalho ou de prestação de serviço
+    (art. 7º, V, da LGPD), para o cumprimento de obrigações legais e regulatórias (art. 7º, II)
+    e no legítimo interesse da empresa em organizar e proteger as suas operações (art. 7º, IX).
+    O acesso à câmera, ao microfone, às fotos e à localização depende sempre da sua permissão
+    no aparelho.
+</p>
+
+<h2>6. Com quem compartilhamos</h2>
+<p>Os dados ficam nos servidores da {{ empresa_nome }}. Usamos estes serviços de terceiros, cada um
+    apenas para a sua função:</p>
+<ul>
+    <li><strong>Apple Push Notification service e Google Firebase Cloud Messaging</strong> —
+        entrega das notificações ao seu aparelho;</li>
+    <li><strong>Google Maps</strong> — exibição de mapas e rotas nas telas que os usam;</li>
+    <li><strong>Meta (WhatsApp Business)</strong> — envio e recebimento das mensagens da
+        Central de WhatsApp;</li>
+    <li><strong>Microsoft Azure</strong> — recursos de inteligência artificial que leem
+        documentos, catálogos e fotos, quando você usa esses recursos.</li>
+</ul>
+<p>
+    Também podemos compartilhar dados quando a lei exigir ou por ordem de autoridade competente.
+</p>
+
+<h2>7. Por quanto tempo guardamos</h2>
+<p>
+    Os dados da conta ficam guardados enquanto durar o seu vínculo com a empresa. Quando o
+    vínculo termina, a conta é desativada. Os registros de trabalho são mantidos pelo
+    tempo necessário à rastreabilidade das operações e pelos prazos exigidos em lei. O
+    identificador de notificações é descartado quando você sai da conta no aparelho ou
+    quando deixa de ser válido.
+</p>
+
+<h2>8. Como protegemos</h2>
+<ul>
+    <li>Toda a comunicação entre o aplicativo e o servidor é criptografada (HTTPS);</li>
+    <li>O acesso ao aplicativo exige login, e as telas são liberadas conforme o perfil de cada pessoa;</li>
+    <li>Ao sair da conta, o aparelho deixa de receber as notificações daquele usuário.</li>
+</ul>
+
+<h2>9. Permissões do aparelho</h2>
+<p>
+    Você pode permitir ou negar a câmera, o microfone, as fotos, a localização e as
+    notificações a qualquer momento, nos Ajustes do iPhone ou do iPad (Ajustes › DB Manager)
+    ou nas configurações do Android. Negar uma permissão desliga apenas o recurso que depende
+    dela; o restante do aplicativo continua funcionando.
+</p>
+
+<h2>10. Seus direitos e a exclusão da conta</h2>
+<p>
+    Pela LGPD, você pode pedir a confirmação do tratamento, o acesso aos seus dados, a correção
+    de dados incompletos ou desatualizados, a anonimização, o bloqueio ou a eliminação de dados
+    desnecessários e informações sobre o compartilhamento.
+</p>
+<p>
+    Para pedir a <strong>exclusão da sua conta</strong> ou exercer qualquer desses direitos,
+    escreva para <a href="mailto:{{ dpo_email }}">{{ dpo_email }}</a>. Responderemos no prazo
+    legal. Registros que a lei ou as normas de qualidade obrigam a manter são preservados pelo
+    prazo exigido, desvinculados do uso da conta.
+</p>
+
+<h2>11. Crianças e adolescentes</h2>
+<p>
+    O aplicativo é uma ferramenta profissional e não se destina a crianças. Adolescentes só
+    têm acesso quando contratados como jovens aprendizes, na forma da lei, e com o mesmo
+    tratamento descrito aqui.
+</p>
+
+<h2>12. Alterações desta política</h2>
+<p>
+    Podemos atualizar esta política quando o aplicativo mudar. A data da última atualização
+    aparece no topo da página.
+</p>
+
+<h2 id="contato">13. Contato e suporte</h2>
+<p>
+    Encarregado pelo tratamento de dados pessoais: <strong>{{ dpo_nome }}</strong><br>
+    E-mail: <a href="mailto:{{ dpo_email }}">{{ dpo_email }}</a><br>
+    Telefone: {{ dpo_telefone }} ({{ horario_atendimento }})<br>
+    {{ razao_social }} — CNPJ {{ cnpj }} — {{ endereco }}
+</p>
+<p>
+    Dúvidas ou problemas no uso do aplicativo podem ser enviados pelos mesmos canais.
+</p>
+
+{% endblock %}

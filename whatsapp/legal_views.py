@@ -45,6 +45,8 @@ RETENCAO = '24 (vinte e quatro) meses'
 # `timezone.now()`, a página anunciaria alteração a cada acesso, o que é enganoso num
 # documento legal. Atualize junto com o texto.
 ATUALIZADO_EM = '05/08/2026'
+# Data da política do aplicativo (privacidade_app.html), que muda em outro ritmo.
+PRIVACIDADE_APP_ATUALIZADO_EM = '04/12/2026'
 
 
 class PaginaLegalView(TemplateView):
@@ -74,3 +76,13 @@ class PoliticaPrivacidadeView(PaginaLegalView):
 
 class TermosUsoView(PaginaLegalView):
     template_name = 'legal/termos.html'
+
+
+class PrivacidadeAppView(PaginaLegalView):
+    """Privacidade do app DB Manager (04/12/2026): URL de privacidade e de suporte na App Store."""
+    template_name = 'legal/privacidade_app.html'
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx['atualizado_em'] = PRIVACIDADE_APP_ATUALIZADO_EM
+        return ctx
