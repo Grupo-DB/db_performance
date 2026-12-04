@@ -138,6 +138,19 @@ def _sql(data_inicio: str, data_fim: str, base: str = 'recebimento') -> str:
         -- Total recebido do título em qualquer data: define se ainda está em aberto.
         COALESCE((SELECT SUM(IR.IRECVALOR) FROM ITEMRECEBIMENTO IR
             WHERE IR.IRECCR = CR.CRNUM), 0)  AS RECEBIDO_TITULO,
+        -- Quanto do título entrou DENTRO da janela (só recebimento válido): é isso que
+        -- a parcela tem de recebido no período, não o valor cheio (04/12/2026).
+        COALESCE((SELECT SUM(IR.IRECVALOR) FROM ITEMRECEBIMENTO IR
+            JOIN RECEBIMENTO REC ON REC.RECNUM = IR.IRECREC
+            WHERE IR.IRECCR = CR.CRNUM
+              {janela_rec}
+              AND {_rec_valido('REC')}), 0) AS RECEBIDO_JANELA,
+        -- Baixa por devolução (tipo 7 em nota com devolução), em qualquer data: sai da
+        -- base do título, porque o valor da parcela já vem líquido da devolução.
+        COALESCE((SELECT SUM(IR.IRECVALOR) FROM ITEMRECEBIMENTO IR
+            JOIN RECEBIMENTO REC ON REC.RECNUM = IR.IRECREC
+            WHERE IR.IRECCR = CR.CRNUM
+              AND NOT {_rec_valido('REC')}), 0) AS BAIXA_DEVOLUCAO,
         CR.CRTOTAL                           AS TOTAL_TITULO
     FROM NOTAFISCAL NF
     JOIN CLIENTE CLI          ON CLICOD = NF.NFCLI
@@ -234,6 +247,41 @@ def _sql_canceladas(data_inicio: str, data_fim: str) -> str:
       AND CAST(NF.NFDATA AS DATE) BETWEEN '{data_inicio}' AND '{data_fim}'
     GROUP BY R.REPNOME, CLI.CLICOD, CLI.CLINOME, NF.NFNUM, CAST(NF.NFDATA AS DATE)
     """
+
+
+def _recebido_e_saldo(df: pd.DataFrame, base: str) -> None:
+    """Quanto da parcela entrou no período e quanto ainda falta (04/12/2026).
+
+    Antes a parcela contava inteira como recebida bastando UM recebimento na janela:
+    título pago aos poucos (título 186864, R$ 45.000 em 10 baixas de jul a dez/2026)
+    aparecia com R$ 45.000 recebidos em cada um desses meses, e a comissão saía
+    repetida. Agora a linha recebe a fração do título que entrou na janela, aplicada
+    ao valor da parcela (que já vem líquido de devolução e dividido entre os itens),
+    e o saldo do título aparece como em aberto. Parcela paga de uma vez dá o mesmo
+    valor de antes.
+
+    A base da fração é o total do título sem as baixas por devolução, porque o valor
+    da parcela já desconta o devolvido. Juros (recebido acima do título) não aumentam
+    a linha.
+    """
+    base_tit = (df['TOTAL_TITULO'] - df['BAIXA_DEVOLUCAO']).where(
+        df['TOTAL_TITULO'] - df['BAIXA_DEVOLUCAO'] > 0.01, df['TOTAL_TITULO'])
+    base_tit = base_tit.where(base_tit > 0.01, 1.0)
+    if base == 'emissao':
+        # Recebido em qualquer data, inclusive item de recebimento sem cabeçalho.
+        entrou = df['RECEBIDO_TITULO'] - df['BAIXA_DEVOLUCAO']
+    else:
+        entrou = df['RECEBIDO_JANELA']
+    frac_rec = (entrou / base_tit).clip(lower=0, upper=1)
+    frac_saldo = ((df['TOTAL_TITULO'] - df['RECEBIDO_TITULO']) / base_tit).clip(lower=0, upper=1)
+    df['VALOR_REC'] = (df['VALOR'] * frac_rec).round(2)
+    df['VALOR_ABERTO'] = (df['VALOR'] * frac_saldo).round(2)
+    # Quantidade na mesma proporção, para a soma do cliente continuar fechando.
+    df['QUANT_REC'] = (df['QUANTIDADE'] * frac_rec).round(2)
+    df['QUANT_ABERTO'] = (df['QUANTIDADE'] * frac_saldo).round(2)
+    df['RECEBIDA'] = df['RECEBIDA'] & (df['VALOR_REC'] > 0.004)
+    # Em aberto: título com saldo. Pode ser a mesma parcela que recebeu parte no período.
+    df['EM_ABERTO'] = (df['RECEBIDO_TITULO'] < df['TOTAL_TITULO'] - 0.01) & (df['VALOR_ABERTO'] > 0.004)
 
 
 def _nome_rep(serie: pd.Series) -> pd.Series:
@@ -333,8 +381,7 @@ def relatorio_vendas_parcelas(request):
     df['DEVOLVIDO_PARCELA'] = (df['DEVOLVIDO'] / partot).round(2)
     # Item devolvido por inteiro: a parcela não tem mais o que receber nem o que comissionar.
     df = df[df['VALOR'] > 0.004].copy()
-    # Em aberto: não recebida na janela E título ainda não liquidado.
-    df['EM_ABERTO'] = (~df['RECEBIDA']) & (df['RECEBIDO_TITULO'] < df['TOTAL_TITULO'] - 0.01)
+    _recebido_e_saldo(df, base)
 
     hoje = dt.date.today()
     venc = pd.to_datetime(df['VENCIMENTO'], errors='coerce').dt.date
@@ -356,10 +403,14 @@ def relatorio_vendas_parcelas(request):
             df_dev_periodo = df_dev_periodo[df_dev_periodo['REPRESENTANTE'] == filtro_rep]
         if len(df_canc):
             df_canc = df_canc[df_canc['REPRESENTANTE'] == filtro_rep]
+    # A mesma parcela pode ter parte recebida e saldo: cada visão fica só com a sua parte.
     if situacao == 'recebidas':
-        df = df[df['RECEBIDA']]
+        df = df[df['RECEBIDA']].copy()
+        df['EM_ABERTO'] = False
+        df['VENCIDA'] = False
     elif situacao == 'abertas':
-        df = df[df['EM_ABERTO']]
+        df = df[df['EM_ABERTO']].copy()
+        df['RECEBIDA'] = False
     else:
         # 'todas' ainda descarta parcela que não é nem recebida na janela nem em aberto
         # (título já liquidado fora do período) — ela não pertence a este relatório.
@@ -381,24 +432,29 @@ def relatorio_vendas_parcelas(request):
             recebidas, abertas = [], []
             ordenado = df_cli.sort_values(['DATA_EMISSAO', 'NOTA_FISCAL', 'PARCELA_NUM_EXIB'])
             for _, r in ordenado.iterrows():
-                linha = {
+                base_linha = {
                     'parcela': f"{r['PARCELA_NUM_EXIB']}/{r['PARCELA_TOT_EXIB']}",
                     'nota_fiscal': int(r['NOTA_FISCAL']),
                     'data_emissao': _data_br(r['DATA_EMISSAO']),
                     'descricao': r['DESCRICAO'],
                     'quantidade': float(r['QUANTIDADE']),
                     'unitario': round(float(r['UNITARIO'] or 0), 2),
-                    'valor': float(r['VALOR']),
+                    # Valor cheio da parcela; `valor` é o recebido no período (ou o saldo).
+                    'valor_parcela': float(r['VALOR']),
                     # Parte da parcela que o cliente devolveu (já descontada de `valor`).
                     'devolvido': float(r['DEVOLVIDO_PARCELA']),
                     'vencimento': _data_br(r['VENCIMENTO']),
                     'titulo': int(r['TITULO']),
                 }
                 if r['RECEBIDA']:
+                    linha = dict(base_linha, valor=float(r['VALOR_REC']), quantidade=float(r['QUANT_REC']),
+                                 parcial=bool(r['VALOR_REC'] < r['VALOR'] - 0.01))
                     # Base emissão: título quitado sem recebimento datável no ERP.
                     linha['data_recebimento'] = _data_br(r['DATA_RECEBIMENTO']) or 'sem data'
                     recebidas.append(linha)
-                else:
+                if r['EM_ABERTO']:
+                    linha = dict(base_linha, valor=float(r['VALOR_ABERTO']), quantidade=float(r['QUANT_ABERTO']),
+                                 parcial=bool(r['VALOR_ABERTO'] < r['VALOR'] - 0.01))
                     linha['vencida'] = bool(r['VENCIDA'])
                     abertas.append(linha)
             clientes.append({
@@ -413,7 +469,7 @@ def relatorio_vendas_parcelas(request):
 
         rec = df_rep[df_rep['RECEBIDA']]
         ab = df_rep[df_rep['EM_ABERTO']]
-        total_recebido = round(float(rec['VALOR'].sum()), 2)
+        total_recebido = round(float(rec['VALOR_REC'].sum()), 2)
 
         comissao_recebido = round(total_recebido * taxa / 100.0, 2)
 
@@ -460,8 +516,8 @@ def relatorio_vendas_parcelas(request):
             'canceladas': canceladas,
             'total_cancelado': round(sum(x['valor'] for x in canceladas), 2),
             'total_recebido': total_recebido,
-            'total_aberto': round(float(ab['VALOR'].sum()), 2),
-            'total_vencido': round(float(df_rep[df_rep['VENCIDA']]['VALOR'].sum()), 2),
+            'total_aberto': round(float(ab['VALOR_ABERTO'].sum()), 2),
+            'total_vencido': round(float(ab[ab['VENCIDA']]['VALOR_ABERTO'].sum()), 2),
             'qtd_clientes': int(df_rep['CLIENTE_CODIGO'].nunique()),
             'qtd_notas': int(df_rep['NOTA_FISCAL'].nunique()),
             'qtd_parcelas_recebidas': int(len(rec)),
