@@ -165,6 +165,31 @@ def aplicar_representante(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+# ── Mês da baixa (07/12/2026) ───────────────────────────────────────────────
+# Título que vence no fim do mês e o banco baixa nos primeiros dias do mês seguinte
+# conta no mês do VENCIMENTO, como a planilha de comissões faz (70 NFs / ~2,4 mi em
+# 2026 caíam no mês seguinte). Vale para baixa até DIAS_COMPETENCIA dias depois do
+# vencimento e em outro mês; fora disso, a data da baixa.
+DIAS_COMPETENCIA = 5
+
+
+def _competencia(rec: str, cr: str = 'CR') -> str:
+    """Data que vale para a janela: a do vencimento quando a baixa é só o atraso do banco na virada do mês."""
+    return f"""(CASE WHEN CAST({rec}.RECDATA AS DATE) > CAST({cr}.CRVENC AS DATE)
+                  AND DATEDIFF(day, {cr}.CRVENC, {rec}.RECDATA) <= {DIAS_COMPETENCIA}
+                  AND MONTH({rec}.RECDATA) <> MONTH({cr}.CRVENC)
+             THEN CAST({cr}.CRVENC AS DATE) ELSE CAST({rec}.RECDATA AS DATE) END)"""
+
+
+def competencia_py(data: dt.date | None, vencimento: dt.date | None) -> dt.date | None:
+    """Mesma regra do `_competencia`, em Python (liquidações)."""
+    if data is None or vencimento is None:
+        return data
+    if vencimento < data and (data - vencimento).days <= DIAS_COMPETENCIA and data.month != vencimento.month:
+        return vencimento
+    return data
+
+
 def _sql(data_inicio: str, data_fim: str, base: str = 'recebimento') -> str:
     grupos = ','.join(str(g) for g in GRUPOS_ALMOX_AGRO)
     if base == 'emissao':
@@ -172,12 +197,12 @@ def _sql(data_inicio: str, data_fim: str, base: str = 'recebimento') -> str:
         janela_rec = ''
         filtro_periodo = f"CAST(NF.NFDATA AS DATE) BETWEEN '{data_inicio}' AND '{data_fim}'"
     else:
-        janela_rec = f"AND CAST(REC.RECDATA AS DATE) BETWEEN '{data_inicio}' AND '{data_fim}'"
+        janela_rec = f"AND {_competencia('REC')} BETWEEN '{data_inicio}' AND '{data_fim}'"
         filtro_periodo = f"""(
             EXISTS (SELECT 1 FROM ITEMRECEBIMENTO IR2
                     JOIN RECEBIMENTO REC2 ON REC2.RECNUM = IR2.IRECREC
                     WHERE IR2.IRECCR = CR.CRNUM
-                      AND CAST(REC2.RECDATA AS DATE) BETWEEN '{data_inicio}' AND '{data_fim}'
+                      AND {_competencia('REC2')} BETWEEN '{data_inicio}' AND '{data_fim}'
                       AND {_rec_valido('REC2')})
             OR CAST(CR.CRVENC AS DATE) BETWEEN '{data_inicio}' AND '{data_fim}'
       )"""
@@ -310,7 +335,7 @@ def _liquidacoes(titulos, data_inicio: str, data_fim: str, base: str) -> dict:
             SELECT IR.IRECCR AS TITULO, IR.IRECCOD AS REF_ITEM, IR.IRECREC AS REF_REC,
                    IR.IRECVALOR AS VALOR, REC.RECTIPO AS TIPO, REC.RECVALOR AS TOTAL,
                    CAST(REC.RECDATA AS DATE) AS DATA, CAST(REC.RECDATACRED AS DATE) AS CREDITO,
-                   B.BANSIGLA AS BANCO, REC.RECBAN AS BANCOD,
+                   B.BANSIGLA AS BANCO, REC.RECBAN AS BANCOD, CAST(CRL.CRVENC AS DATE) AS VENCIMENTO,
                    CASE WHEN REC.RECTIPO = 7 AND EXISTS (
                         SELECT 1 FROM DUPLICATA DX
                         JOIN ITEMNOTAFISCAL IDV ON IDV.INFNFCOD = DX.DUPNFCOD
@@ -319,6 +344,7 @@ def _liquidacoes(titulos, data_inicio: str, data_fim: str, base: str) -> dict:
             FROM ITEMRECEBIMENTO IR
             LEFT JOIN RECEBIMENTO REC ON REC.RECNUM = IR.IRECREC
             LEFT JOIN BANCO B ON B.BANCOD = REC.RECBAN
+            LEFT JOIN CONTARECEBER CRL ON CRL.CRNUM = IR.IRECCR
             WHERE IR.IRECCR IN ({lote})
         """, engine))
     if not partes:
@@ -335,7 +361,9 @@ def _liquidacoes(titulos, data_inicio: str, data_fim: str, base: str) -> dict:
             if data is None or devolucao:
                 no_periodo = False
             else:
-                no_periodo = True if base == 'emissao' else (ini <= data <= fim)
+                venc = x['VENCIMENTO'] if pd.notna(x['VENCIMENTO']) else None
+                comp = competencia_py(data, venc)
+                no_periodo = True if base == 'emissao' else (ini <= comp <= fim)
             banco = (x['BANCO'] or '').strip() if isinstance(x['BANCO'], str) else ''
             if not banco and tipo in (0, 1):
                 banco = 'CAIXA'

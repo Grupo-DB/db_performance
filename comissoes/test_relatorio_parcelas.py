@@ -162,3 +162,15 @@ class RepresentantesUnificadosTests(SimpleTestCase):
         self.assertEqual(set(r.REPRESENTANTE), {'JULIANO MARTINS SOARES (PUMA)'})
         self.assertEqual(set(r.MASTER), {'EVERTON MARQUES DORNELES'})
         self.assertEqual(list(r.REP_CORRIGIDO), [False, False, True])
+
+
+class CompetenciaTests(SimpleTestCase):
+    def test_baixa_do_banco_na_virada_conta_no_vencimento(self):
+        from datetime import date
+        from comissoes.relatorio_parcelas import competencia_py
+        self.assertEqual(competencia_py(date(2026, 6, 2), date(2026, 5, 31)), date(2026, 5, 31))   # banco baixou dia 2
+        self.assertEqual(competencia_py(date(2026, 6, 5), date(2026, 5, 31)), date(2026, 5, 31))   # 5 dias: ainda vale
+        self.assertEqual(competencia_py(date(2026, 6, 6), date(2026, 5, 31)), date(2026, 6, 6))    # 6 dias: atraso de verdade
+        self.assertEqual(competencia_py(date(2026, 5, 20), date(2026, 5, 31)), date(2026, 5, 20))  # pagou antes
+        self.assertEqual(competencia_py(date(2026, 5, 29), date(2026, 5, 25)), date(2026, 5, 29))  # mesmo mês
+        self.assertIsNone(competencia_py(None, date(2026, 5, 31)))
