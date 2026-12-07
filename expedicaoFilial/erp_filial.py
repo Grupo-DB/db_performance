@@ -345,3 +345,32 @@ def repcods_recentes(filial: int, dias: int = 180, minimo: int = 20, fatia: floa
         GROUP BY PEDREP
     """, emp=erp.EMPRESA, fil=int(filial), desde=date.today() - timedelta(days=dias))
         if l['na_filial'] >= minimo and l['na_filial'] >= fatia * l['total']]
+
+
+def clientes_da_equipe(repcods: list[int], desde: date) -> list[dict]:
+    """
+    Clientes com pedido da equipe (matriz ou filial) desde ``desde`` — a lista
+    de partida do aviso de reajuste. Um por cliente, com o vendedor do pedido
+    mais recente.
+    """
+    if not erp._inteiros(repcods):
+        return []
+    linhas = erp._rows(f"""
+        SELECT P.PEDCLI cod, C.CLINOME razao, C.CLINOMEFANT fantasia, {_CIDADE} cidade, R.REPNOME vendedor,
+               P.PEDDATA data
+        FROM PEDIDO P
+        JOIN CLIENTE C ON C.CLICOD = P.PEDCLI
+        LEFT JOIN ENDERECOCLIENTE E ON E.ECLICLI = P.PEDCLI AND E.ECLICOD = P.PEDECLI AND P.PEDECLI > 0
+        LEFT JOIN REPRESENTANTE R ON R.REPCOD = P.PEDREP
+        WHERE P.PEDEMP = :emp AND P.PEDDATA >= :desde AND P.PEDREP IN ({_lista(repcods)})
+        ORDER BY P.PEDDATA DESC
+    """, emp=erp.EMPRESA, desde=desde)
+    vistos: dict[int, dict] = {}
+    for l in linhas:
+        if l['cod'] in vistos or l['cod'] == 2:  # 2 = DB POA (transferência)
+            continue
+        vistos[l['cod']] = {
+            'cliente_cod': l['cod'], 'cliente': _nome_cliente(l['fantasia'], l['razao']),
+            'cidade': (l['cidade'] or '').strip(), 'vendedor': (l['vendedor'] or '').strip(),
+        }
+    return sorted(vistos.values(), key=lambda c: c['cliente'])

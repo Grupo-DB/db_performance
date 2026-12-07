@@ -776,5 +776,951 @@
    "cidade": "",
    "observacao": "PRECISA CHAPA"
   }
- ]
+ ],
+ "precos": [
+  {
+   "linha": "FINALIZA",
+   "produto": "EFEITOS DECORATIVOS",
+   "embalagem": "5KG",
+   "unidade": "CAIXA 4 BALDES",
+   "preco_gc": 95.85,
+   "preco_mc": 95.85,
+   "preco_revenda": 95.85,
+   "frete": "",
+   "ordem": 10
+  },
+  {
+   "linha": "FINALIZA",
+   "produto": "STUCCO VENEZIANO",
+   "embalagem": "4KG",
+   "unidade": "CAIXA 4 BALDES",
+   "preco_gc": 105.45,
+   "preco_mc": 105.45,
+   "preco_revenda": 105.45,
+   "frete": "",
+   "ordem": 20
+  },
+  {
+   "linha": "FINALIZA",
+   "produto": "NIVELADORA EM PÓ EXTERNA",
+   "embalagem": "15KG",
+   "unidade": "PALETE 104 SACOS",
+   "preco_gc": 29.13,
+   "preco_mc": 37.46,
+   "preco_revenda": 27.75,
+   "frete": "",
+   "ordem": 30
+  },
+  {
+   "linha": "FINALIZA",
+   "produto": "MASSA CORRIDA INTERNA EM PÓ",
+   "embalagem": "15KG",
+   "unidade": "PALETE 104 SACOS",
+   "preco_gc": 34.75,
+   "preco_mc": 44.68,
+   "preco_revenda": 33.1,
+   "frete": "",
+   "ordem": 40
+  },
+  {
+   "linha": "FINALIZA",
+   "produto": "MASSA CORRIDA INTERNA EM PASTA",
+   "embalagem": "25KG",
+   "unidade": "PALETE 24 BALDES",
+   "preco_gc": 70.14,
+   "preco_mc": 90.18,
+   "preco_revenda": 66.8,
+   "frete": "",
+   "ordem": 50
+  },
+  {
+   "linha": "FINALIZA",
+   "produto": "MASSA CORRIDA INTERNA EM PASTA",
+   "embalagem": "15KG",
+   "unidade": "CAIXA 56 SACOS",
+   "preco_gc": 29.13,
+   "preco_mc": 37.46,
+   "preco_revenda": 27.75,
+   "frete": "",
+   "ordem": 60
+  },
+  {
+   "linha": "FINALIZA",
+   "produto": "MASSA ACABAMENTO EXTERNA EM PÓ",
+   "embalagem": "15KG",
+   "unidade": "PALETE 104 SACOS",
+   "preco_gc": 46.72,
+   "preco_mc": 60.07,
+   "preco_revenda": 44.5,
+   "frete": "",
+   "ordem": 70
+  },
+  {
+   "linha": "FINALIZA",
+   "produto": "MASSA ACABAMENTO EXTERNA EM PASTA",
+   "embalagem": "25KG",
+   "unidade": "PALETE 24 BALDES",
+   "preco_gc": 92.08,
+   "preco_mc": 118.39,
+   "preco_revenda": 87.7,
+   "frete": "",
+   "ordem": 80
+  },
+  {
+   "linha": "FINALIZA",
+   "produto": "MASSA ACABAMENTO EXTERNA EM PASTA",
+   "embalagem": "15KG",
+   "unidade": "CAIXA 56 SACOS",
+   "preco_gc": 35.17,
+   "preco_mc": 45.22,
+   "preco_revenda": 33.5,
+   "frete": "",
+   "ordem": 90
+  },
+  {
+   "linha": "FINALIZA",
+   "produto": "MASSA ACABAMENTO EXTERNA EM PASTA",
+   "embalagem": "3KG",
+   "unidade": "CAIXA 6 BALDES",
+   "preco_gc": 84.0,
+   "preco_mc": 84.0,
+   "preco_revenda": 84.0,
+   "frete": "",
+   "ordem": 100
+  },
+  {
+   "linha": "PRIMEX",
+   "produto": "COLANTE AC-I INTERIOR",
+   "embalagem": "20KG",
+   "unidade": "PALETE 80 SACOS",
+   "preco_gc": 15.01,
+   "preco_mc": 15.8,
+   "preco_revenda": 15.01,
+   "frete": "argamassa",
+   "ordem": 110
+  },
+  {
+   "linha": "PRIMEX",
+   "produto": "COLANTE AC-II EXTERIOR",
+   "embalagem": "20KG",
+   "unidade": "PALETE 80 SACOS",
+   "preco_gc": 20.5,
+   "preco_mc": 21.58,
+   "preco_revenda": 20.5,
+   "frete": "argamassa",
+   "ordem": 120
+  },
+  {
+   "linha": "PRIMEX",
+   "produto": "COLANTE AC-III PORCELANATO",
+   "embalagem": "20KG",
+   "unidade": "PALETE 80 SACOS",
+   "preco_gc": 32.78,
+   "preco_mc": 34.51,
+   "preco_revenda": 32.78,
+   "frete": "argamassa",
+   "ordem": 130
+  },
+  {
+   "linha": "PRIMEX",
+   "produto": "ASSENTAMENTO DE ALVENARIA AAV",
+   "embalagem": "25KG",
+   "unidade": "PALETE 64 SACOS",
+   "preco_gc": 13.61,
+   "preco_mc": 14.97,
+   "preco_revenda": 13.61,
+   "frete": "argamassa",
+   "ordem": 140
+  },
+  {
+   "linha": "PRIMEX",
+   "produto": "MULTIPLO USO AAV + ARV-I",
+   "embalagem": "20KG",
+   "unidade": "PALETE 80 SACOS",
+   "preco_gc": 13.48,
+   "preco_mc": 14.82,
+   "preco_revenda": 13.48,
+   "frete": "argamassa",
+   "ordem": 150
+  },
+  {
+   "linha": "PRIMEX",
+   "produto": "MEDIA ARV-I",
+   "embalagem": "25KG",
+   "unidade": "PALETE 64 SACOS",
+   "preco_gc": 16.33,
+   "preco_mc": 22.0,
+   "preco_revenda": 16.33,
+   "frete": "argamassa",
+   "ordem": 160
+  },
+  {
+   "linha": "PRIMEX",
+   "produto": "GROSSA C/ FIBRA ARV-II",
+   "embalagem": "25KG",
+   "unidade": "PALETE 64 SACOS",
+   "preco_gc": 15.98,
+   "preco_mc": 22.37,
+   "preco_revenda": 15.98,
+   "frete": "argamassa",
+   "ordem": 170
+  },
+  {
+   "linha": "PRIMEX",
+   "produto": "ARV-III",
+   "embalagem": "20KG",
+   "unidade": "PALETE 80 SACOS",
+   "preco_gc": 13.79,
+   "preco_mc": 19.3,
+   "preco_revenda": 13.79,
+   "frete": "argamassa",
+   "ordem": 180
+  },
+  {
+   "linha": "PRIMEX",
+   "produto": "MULTI CHAPISCO ROLADO E DESEMPENADO",
+   "embalagem": "20KG",
+   "unidade": "PALETE 80 SACOS",
+   "preco_gc": null,
+   "preco_mc": null,
+   "preco_revenda": null,
+   "frete": "argamassa",
+   "ordem": 190
+  },
+  {
+   "linha": "PRIMEX",
+   "produto": "MULTI CHAPISCO COLHER",
+   "embalagem": "20KG",
+   "unidade": "PALETE 80 SACOS",
+   "preco_gc": null,
+   "preco_mc": null,
+   "preco_revenda": null,
+   "frete": "argamassa",
+   "ordem": 200
+  },
+  {
+   "linha": "PRIMEX",
+   "produto": "ESTRUTURAL AAE 5 MPA",
+   "embalagem": "25KG",
+   "unidade": "PALETE 64 SACOS",
+   "preco_gc": null,
+   "preco_mc": null,
+   "preco_revenda": null,
+   "frete": "argamassa",
+   "ordem": 210
+  },
+  {
+   "linha": "PRIMEX",
+   "produto": "ESTRUTURAL AAE 8 MPA",
+   "embalagem": "25KG",
+   "unidade": "PALETE 64 SACOS",
+   "preco_gc": null,
+   "preco_mc": null,
+   "preco_revenda": null,
+   "frete": "argamassa",
+   "ordem": 220
+  },
+  {
+   "linha": "PRIMEX",
+   "produto": "ESTRUTURAL AAE 12 MPA",
+   "embalagem": "25KG",
+   "unidade": "PALETE 64 SACOS",
+   "preco_gc": null,
+   "preco_mc": null,
+   "preco_revenda": null,
+   "frete": "argamassa",
+   "ordem": 230
+  },
+  {
+   "linha": "PRIMEX",
+   "produto": "ESTRUTURAL AAE 16 MPA",
+   "embalagem": "25KG",
+   "unidade": "PALETE 64 SACOS",
+   "preco_gc": null,
+   "preco_mc": null,
+   "preco_revenda": null,
+   "frete": "argamassa",
+   "ordem": 240
+  },
+  {
+   "linha": "PRIMEX",
+   "produto": "ESTRUTURAL AAE 20 MPA",
+   "embalagem": "25KG",
+   "unidade": "PALETE 64 SACOS",
+   "preco_gc": null,
+   "preco_mc": null,
+   "preco_revenda": null,
+   "frete": "argamassa",
+   "ordem": 250
+  },
+  {
+   "linha": "PRIMEX",
+   "produto": "PISO 5MPA",
+   "embalagem": "25KG",
+   "unidade": "PALETE 64 SACOS",
+   "preco_gc": null,
+   "preco_mc": null,
+   "preco_revenda": null,
+   "frete": "argamassa",
+   "ordem": 260
+  },
+  {
+   "linha": "PRIMEX",
+   "produto": "PISO 10 MPA",
+   "embalagem": "25KG",
+   "unidade": "PALETE 64 SACOS",
+   "preco_gc": null,
+   "preco_mc": null,
+   "preco_revenda": null,
+   "frete": "argamassa",
+   "ordem": 270
+  },
+  {
+   "linha": "PRIMEX",
+   "produto": "MASSA FINA",
+   "embalagem": "20KG",
+   "unidade": "PALETE 80 SACOS",
+   "preco_gc": null,
+   "preco_mc": null,
+   "preco_revenda": null,
+   "frete": "argamassa",
+   "ordem": 280
+  },
+  {
+   "linha": "PRIMOR",
+   "produto": "CAL HIDRATADA CHI",
+   "embalagem": "",
+   "unidade": "",
+   "preco_gc": null,
+   "preco_mc": null,
+   "preco_revenda": null,
+   "frete": "cal",
+   "ordem": 290
+  },
+  {
+   "linha": "PRIMOR",
+   "produto": "CAL HIDRATADA CHII",
+   "embalagem": "",
+   "unidade": "",
+   "preco_gc": null,
+   "preco_mc": null,
+   "preco_revenda": null,
+   "frete": "cal",
+   "ordem": 300
+  },
+  {
+   "linha": "PRIMOR",
+   "produto": "CAL HIDRAULICA",
+   "embalagem": "",
+   "unidade": "",
+   "preco_gc": null,
+   "preco_mc": null,
+   "preco_revenda": null,
+   "frete": "cal",
+   "ordem": 310
+  },
+  {
+   "linha": "PRIMOR",
+   "produto": "CAL VIRGEM COMUM CV-C",
+   "embalagem": "",
+   "unidade": "",
+   "preco_gc": null,
+   "preco_mc": null,
+   "preco_revenda": null,
+   "frete": "cal",
+   "ordem": 320
+  },
+  {
+   "linha": "PRIMOR",
+   "produto": "CAL VIRGEM SELEÇÃO",
+   "embalagem": "",
+   "unidade": "",
+   "preco_gc": null,
+   "preco_mc": null,
+   "preco_revenda": null,
+   "frete": "cal",
+   "ordem": 330
+  }
+ ],
+ "reajuste": {
+  "nome": "Reajuste (planilha)",
+  "avisos": [
+   {
+    "texto": "FERRAGEM SANTOS - 15072",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "CYRELA MENINO DEUS",
+    "avisado": false,
+    "tabela": "TABELA JAK",
+    "observacao": ""
+   },
+   {
+    "texto": "FERRAGEM ALCARA - 11995",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "AB INCORPORADORA",
+    "avisado": false,
+    "tabela": "tabela revenda",
+    "observacao": ""
+   },
+   {
+    "texto": "ZANELLA - MADELUZ",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "AGUAS BELAS - ZETA",
+    "avisado": false,
+    "tabela": "peqnas constr",
+    "observacao": ""
+   },
+   {
+    "texto": "ARTINTAS - 14532",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "ASSOCIAÇÃO - 11863",
+    "avisado": false,
+    "tabela": "COLEGIO FARR",
+    "observacao": "MARINA VAI AVISAR QUANDO FIZEREM PEDIDO"
+   },
+   {
+    "texto": "ATELIER - 10388",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "ASSOCIAÇÃO - 3173",
+    "avisado": false,
+    "tabela": "ASSOC DOS HOSP",
+    "observacao": ""
+   },
+   {
+    "texto": "AURA TINTAS - 12324",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "COLLA - 7310",
+    "avisado": false,
+    "tabela": "GRANDES CONST",
+    "observacao": ""
+   },
+   {
+    "texto": "BALESTRIN - 1219",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "TINTAS CUNHA (AMAURI)",
+    "avisado": false,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "C A RODRIGUES - 14621",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "COSTA BRAVA - 4366",
+    "avisado": false,
+    "tabela": "peqnas constr",
+    "observacao": ""
+   },
+   {
+    "texto": "CAÇULA - 8645",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "CYRELA EREDITA",
+    "avisado": false,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "CALDRE FIAO - 14626",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "CYRELA PRAIA DE BELAS",
+    "avisado": false,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "CAMAFER - 12250",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "CYRELA ARBO",
+    "avisado": false,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "CANOAS TINTAS - 11232",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "CYRELA CARLOS GOMES",
+    "avisado": false,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "EDC (CASA NOVA) 12128",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "DACOL - DGPK",
+    "avisado": false,
+    "tabela": "GRANDES CONST",
+    "observacao": ""
+   },
+   {
+    "texto": "REQUINTE 6197",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "DIENSTMANN",
+    "avisado": false,
+    "tabela": "TABELA JAK",
+    "observacao": ""
+   },
+   {
+    "texto": "LAMPIAO - 2711",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "DURAFA",
+    "avisado": false,
+    "tabela": "TABELA JAK",
+    "observacao": ""
+   },
+   {
+    "texto": "CONCRETTO - 14715",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "EXPONENCIAL - JONATHAN",
+    "avisado": false,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "COPETTI - 10544",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "GLOBAL (TAQI)",
+    "avisado": false,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "CREMA 7124",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "GSM - SUL CORES",
+    "avisado": false,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "DK 290",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "JJ MIX - 2143",
+    "avisado": false,
+    "tabela": "REVENDA NORMAL",
+    "observacao": ""
+   },
+   {
+    "texto": "EDIFICARE - 2677",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "LABOUR",
+    "avisado": false,
+    "tabela": "GRANDES CONST",
+    "observacao": ""
+   },
+   {
+    "texto": "EVERALDO - 12662",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "MP COELHO",
+    "avisado": false,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "FMA - 864",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "MULTIPLAN",
+    "avisado": false,
+    "tabela": "GRANDES CONST",
+    "observacao": ""
+   },
+   {
+    "texto": "FERNANDA - 15397",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "PIAN",
+    "avisado": false,
+    "tabela": "revenda",
+    "observacao": ""
+   },
+   {
+    "texto": "FERRAGEM 3 IRMAOS - 7571",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "REF - 14731",
+    "avisado": false,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "BELOTTI - 13478",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "TUA CASA - 14003",
+    "avisado": false,
+    "tabela": "REVENDA NORMAL",
+    "observacao": ""
+   },
+   {
+    "texto": "BERGAMASCHI - 9721",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "TUMELERO",
+    "avisado": false,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "FERRAGEM FONSECA - 11597",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "VALPARAISO",
+    "avisado": false,
+    "tabela": "tabela adaptada",
+    "observacao": ""
+   },
+   {
+    "texto": "FERRAGEM PIM - 15128",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "VIANA E ZAT",
+    "avisado": false,
+    "tabela": "GRANDES CONSTR",
+    "observacao": ""
+   },
+   {
+    "texto": "FERRAGEM PONTO SUL - 7298",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "VIVER (SAUTE)",
+    "avisado": false,
+    "tabela": "TABELA JAK",
+    "observacao": ""
+   },
+   {
+    "texto": "FERRAGEM PORAO - 14696",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "WIKIHAUS",
+    "avisado": false,
+    "tabela": "TABELA JAK",
+    "observacao": ""
+   },
+   {
+    "texto": "FERRAGWM ROSSONI - 14778",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "WOLENS",
+    "avisado": false,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "FERRAGEM TRES FIGUEIRAS - 11652",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "EDIFICARE",
+    "avisado": false,
+    "tabela": "GRANDES CONST",
+    "observacao": ""
+   },
+   {
+    "texto": "FERRAGEM VIZO - 11970",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "FERRAGEM ZOTTIS - 15348",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "FERRAJAO - 1143",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "FERRAMATE - 2744",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "FIGUEIREDO - 15534",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "FONTE DAS TINTAS - 14199",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "ISO - 2685",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "JUMBO - 9616",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "KONSERTO - 12395",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "LITIVA - 11996",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "MAD CARVALHO - 2649",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "KASTELLO - 2669",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "MAD GIGANTE - 2733",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "MADEVATTI - 1322",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "MARCOFER - 14058",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "MASCARENHAS - 2728",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "MATECOAN - 2641",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "GUARIENTI - 1324",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "ZONA SUL - 494",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "METROPOLITANA - 12514",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "PARATI - 15139",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "PRIMOSUL - 13446",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "QUADROS - 13518",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "RC - 2642",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "RINCAO - 6198",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "SAO JOAO - 2709",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "SILVA PACHECO - 2060",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "TELHA PORTO - 11911",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "TERRA - 10537",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "TGB - 13548",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "TINTAS POA - 11749",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   },
+   {
+    "texto": "UNIVERSO -10624",
+    "avisado": true,
+    "tabela": "",
+    "observacao": ""
+   }
+  ]
+ }
 }

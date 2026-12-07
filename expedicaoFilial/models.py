@@ -13,6 +13,8 @@ O que a filial digita aqui: a programação de cada pedido (forma de entrega,
 dia, motorista e viagem do munck, espaço da retira), a saída, os ajustes de
 estoque, os fretes por cidade e as observações de entrega dos clientes.
 """
+from decimal import Decimal
+
 from django.conf import settings
 from django.db import models
 
@@ -56,6 +58,12 @@ class ConfigFilial(models.Model):
     frete_ze_fin_pct = models.DecimalField(max_digits=5, decimal_places=2, default=25)
     regras_frete_munck = models.TextField(blank=True, default='')
     regras_frete_ze = models.TextField(blank=True, default='')
+    # Aba TABELA: % de frete somado ao preço de revenda (células J7/J8 da planilha).
+    frete_pct_argamassa = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('9.86'))
+    frete_pct_cal = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('8.64'))
+    tabela_vigencia = models.DateField(null=True, blank=True)
+    # Aba CARREGAMENTO: quanto a matriz carrega por dia (sacos/volumes) para a equipe.
+    carregamento_capacidade_dia = models.PositiveIntegerField(default=3000)
     atualizado_em = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -272,3 +280,96 @@ class InfoEntregaCliente(models.Model):
 
     class Meta:
         ordering = ['cliente']
+
+
+# ── Aba TABELA ──────────────────────────────────────────────────────────────
+
+class PrecoTabela(models.Model):
+    """Uma linha da tabela de preços da filial (GC, MC e Revenda)."""
+
+    FRETE_NENHUM, FRETE_ARGAMASSA, FRETE_CAL = '', 'argamassa', 'cal'
+    FRETES = [(FRETE_NENHUM, 'Sem frete'), (FRETE_ARGAMASSA, 'Argamassa'), (FRETE_CAL, 'Cal')]
+
+    filial = models.PositiveSmallIntegerField(default=FILIAL_MPA, db_index=True)
+    linha = models.CharField(max_length=60, blank=True, default='')
+    produto = models.CharField(max_length=120)
+    embalagem = models.CharField(max_length=30, blank=True, default='')
+    unidade = models.CharField(max_length=60, blank=True, default='')
+    preco_gc = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    preco_mc = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    preco_revenda = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    frete = models.CharField(max_length=12, choices=FRETES, blank=True, default=FRETE_NENHUM)
+    ordem = models.PositiveIntegerField(default=0)
+    ativo = models.BooleanField(default=True)
+    observacao = models.CharField(max_length=255, blank=True, default='')
+    atualizado_em = models.DateTimeField(auto_now=True)
+    atualizado_por = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                       on_delete=models.SET_NULL, related_name='+')
+
+    class Meta:
+        ordering = ['filial', 'ordem', 'id']
+
+
+# ── Aba AVISO REAJUSTE ──────────────────────────────────────────────────────
+
+class Reajuste(models.Model):
+    """Uma rodada de reajuste: a lista de quem já foi avisado e de quem falta."""
+
+    filial = models.PositiveSmallIntegerField(default=FILIAL_MPA, db_index=True)
+    nome = models.CharField(max_length=80)
+    vigencia = models.DateField(null=True, blank=True)
+    encerrado = models.BooleanField(default=False)
+    observacao = models.CharField(max_length=255, blank=True, default='')
+    criado_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['filial', '-criado_em']
+
+
+class AvisoReajuste(models.Model):
+    reajuste = models.ForeignKey(Reajuste, on_delete=models.CASCADE, related_name='avisos')
+    cliente_cod = models.PositiveIntegerField(null=True, blank=True, db_index=True)
+    cliente = models.CharField(max_length=120)
+    cidade = models.CharField(max_length=80, blank=True, default='')
+    vendedor = models.CharField(max_length=80, blank=True, default='')
+    tabela = models.CharField(max_length=60, blank=True, default='')
+    observacao = models.CharField(max_length=255, blank=True, default='')
+    avisado = models.BooleanField(default=False)
+    avisado_em = models.DateTimeField(null=True, blank=True)
+    avisado_por = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                    on_delete=models.SET_NULL, related_name='+')
+
+    class Meta:
+        ordering = ['reajuste', 'cliente']
+
+
+# ── Aba CARREGAMENTO ────────────────────────────────────────────────────────
+
+class CapacidadeCarregamento(models.Model):
+    """Dia em que a matriz carrega diferente do padrão (ex.: 3.750 em vez de 3.000)."""
+
+    filial = models.PositiveSmallIntegerField(default=FILIAL_MPA, db_index=True)
+    data = models.DateField()
+    capacidade = models.PositiveIntegerField()
+    observacao = models.CharField(max_length=255, blank=True, default='')
+
+    class Meta:
+        ordering = ['filial', 'data']
+        unique_together = [('filial', 'data')]
+
+
+class CargaAvulsa(models.Model):
+    """Carga que ocupa o carregamento mas não está no SGA (ex.: cimento da Buenas)."""
+
+    filial = models.PositiveSmallIntegerField(default=FILIAL_MPA, db_index=True)
+    data = models.DateField(db_index=True)
+    descricao = models.CharField(max_length=120)
+    motorista = models.CharField(max_length=60, blank=True, default='')
+    volumes = models.DecimalField(max_digits=10, decimal_places=1, default=0)
+    observacao = models.CharField(max_length=255, blank=True, default='')
+    criado_em = models.DateTimeField(auto_now_add=True)
+    criado_por = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                   on_delete=models.SET_NULL, related_name='+')
+
+    class Meta:
+        ordering = ['filial', 'data', 'id']

@@ -5,21 +5,24 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import Prefetch, Q
+from django.db.models import Count, Prefetch, Q
+from django.utils import timezone
 from django.shortcuts import get_object_or_404
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import erp_filial, regras, sincronizacao
-from .models import (FILIAL_MPA, AnotacaoMatriz, ConfigFilial, FormaEntrega, FreteCidade, InfoEntregaCliente,
-                     ItemProgramacao, MovimentoEstoque, Motorista, NotaIgnorada, ProdutoFilial, Programacao,
-                     nome_usuario)
-from .serializers import (AnotacaoMatrizSerializer, ConfigFilialSerializer, FormaEntregaSerializer,
-                          FreteCidadeSerializer, InfoEntregaClienteSerializer, MovimentoEstoqueSerializer,
-                          MotoristaSerializer, ProdutoFilialSerializer, ProgramacaoSerializer)
+from .models import (FILIAL_MPA, AnotacaoMatriz, AvisoReajuste, CapacidadeCarregamento, CargaAvulsa, ConfigFilial,
+                     FormaEntrega, FreteCidade, InfoEntregaCliente, ItemProgramacao, MovimentoEstoque, Motorista,
+                     NotaIgnorada, PrecoTabela, ProdutoFilial, Programacao, Reajuste, nome_usuario)
+from .serializers import (AnotacaoMatrizSerializer, AvisoReajusteSerializer, CargaAvulsaSerializer,
+                          ConfigFilialSerializer, FormaEntregaSerializer, FreteCidadeSerializer,
+                          InfoEntregaClienteSerializer, MovimentoEstoqueSerializer, MotoristaSerializer,
+                          PrecoTabelaSerializer, ProdutoFilialSerializer, ProgramacaoSerializer, ReajusteSerializer)
 
 logger = logging.getLogger(__name__)
 
@@ -226,6 +229,109 @@ class ErpView(viewsets.ViewSet):
         for r in reps:
             r['na_filial'] = r['cod'] in recentes
         return Response(reps)
+
+    @action(detail=False, methods=['get'])
+    def clientes(self, request):
+        busca = (request.query_params.get('busca') or '').strip()
+        if len(busca) < 2:
+            return Response([])
+        config = _config(_filial(request))
+        try:
+            linhas = erp_filial.erp.buscar_clientes(busca, config.repcods_equipe or [], limite=20)
+        except Exception as exc:
+            return _erro_sga(exc)
+        return Response([{'cliente_cod': l['cod'], 'cliente': (l.get('fantasia') or l.get('nome') or '').strip(),
+                          'razao': (l.get('nome') or '').strip(), 'cidade': l.get('cidade') or '',
+                          'vendedor': l.get('vendedor_carteira') or ''} for l in linhas])
+
+
+# ── Tabela de preços e aviso de reajuste ────────────────────────────────────
+
+class PrecoTabelaViewSet(_CadastroFilial):
+    serializer_class = PrecoTabelaSerializer
+    model = PrecoTabela
+
+    def perform_create(self, serializer):
+        serializer.save(filial=_filial(self.request), atualizado_por=self.request.user)
+
+    def perform_update(self, serializer):
+        serializer.save(atualizado_por=self.request.user)
+
+
+class ReajusteViewSet(_CadastroFilial):
+    """O gestor abre e encerra a rodada; quem avisa os clientes é a equipe (AvisoReajusteViewSet)."""
+
+    serializer_class = ReajusteSerializer
+    model = Reajuste
+
+    def get_queryset(self):
+        return super().get_queryset().annotate(total=Count('avisos'), avisados=Count('avisos', filter=Q(avisos__avisado=True)))
+
+    @action(detail=True, methods=['post'], url_path='trazer-clientes', permission_classes=[PodeUsar])
+    def trazer_clientes(self, request, pk=None):
+        """Põe na lista os clientes com pedido da equipe nos últimos N meses (sem repetir quem já está)."""
+        reajuste = self.get_object()
+        try:
+            meses = max(1, min(int(request.data.get('meses') or 6), 24))
+        except (TypeError, ValueError):
+            meses = 6
+        config = _config(reajuste.filial)
+        try:
+            clientes = erp_filial.clientes_da_equipe(config.repcods_equipe or [], date.today() - timedelta(days=30 * meses))
+        except Exception as exc:
+            return _erro_sga(exc)
+        ja_cod = set(reajuste.avisos.exclude(cliente_cod=None).values_list('cliente_cod', flat=True))
+        ja_nome = {_norm(n) for n in reajuste.avisos.values_list('cliente', flat=True)}
+        novos = [AvisoReajuste(reajuste=reajuste, cliente_cod=c['cliente_cod'], cliente=c['cliente'][:120].upper(),
+                               cidade=c['cidade'][:80], vendedor=c['vendedor'][:80])
+                 for c in clientes if c['cliente_cod'] not in ja_cod and _norm(c['cliente']) not in ja_nome]
+        AvisoReajuste.objects.bulk_create(novos)
+        return Response({'criados': len(novos), 'encontrados': len(clientes)})
+
+
+class AvisoReajusteViewSet(viewsets.ModelViewSet):
+    permission_classes = [PodeUsar]
+    serializer_class = AvisoReajusteSerializer
+
+    def get_queryset(self):
+        qs = AvisoReajuste.objects.filter(reajuste__filial=_filial(self.request)).select_related('avisado_por')
+        reajuste = self.request.query_params.get('reajuste')
+        if reajuste and str(reajuste).isdigit():
+            qs = qs.filter(reajuste_id=int(reajuste))
+        return qs
+
+    def _marcar(self, aviso, avisado):
+        aviso.avisado = avisado
+        aviso.avisado_em = timezone.now() if avisado else None
+        aviso.avisado_por = self.request.user if avisado else None
+
+    def perform_create(self, serializer):
+        reajuste = serializer.validated_data['reajuste']
+        if reajuste.filial != _filial(self.request):
+            raise ValidationError({'reajuste': 'Reajuste de outra filial.'})
+        aviso = serializer.save()
+        if aviso.avisado:
+            self._marcar(aviso, True)
+            aviso.save(update_fields=['avisado', 'avisado_em', 'avisado_por'])
+
+    def perform_update(self, serializer):
+        antes = serializer.instance.avisado
+        aviso = serializer.save()
+        if aviso.avisado != antes:
+            self._marcar(aviso, aviso.avisado)
+            aviso.save(update_fields=['avisado', 'avisado_em', 'avisado_por'])
+
+    @action(detail=False, methods=['post'])
+    def marcar(self, request):
+        """Marca/desmarca vários de uma vez: {ids: [...], avisado: true}."""
+        ids = [int(i) for i in request.data.get('ids') or [] if str(i).isdigit()]
+        avisado = bool(request.data.get('avisado', True))
+        n = 0
+        for aviso in self.get_queryset().filter(pk__in=ids).exclude(avisado=avisado):
+            self._marcar(aviso, avisado)
+            aviso.save(update_fields=['avisado', 'avisado_em', 'avisado_por'])
+            n += 1
+        return Response({'alterados': n})
 
 
 # ── Programação ─────────────────────────────────────────────────────────────
@@ -793,4 +899,49 @@ class MatrizCargasView(APIView):
                                                todas=request.query_params.get('todas') == '1')
         except Exception as exc:
             return _erro_sga(exc)
-        return Response({'inicio': inicio.isoformat(), 'fim': fim.isoformat(), 'cargas': cargas})
+        avulsas = list(CargaAvulsa.objects.filter(filial=filial, data__gte=inicio, data__lte=fim))
+        capacidades = {c.data: c for c in CapacidadeCarregamento.objects.filter(filial=filial, data__gte=inicio, data__lte=fim)}
+        dias = [inicio + timedelta(days=i) for i in range((fim - inicio).days + 1)]
+        for c in cargas:
+            c['conta_capacidade'] = regras.volumes_capacidade(c) if c.get('da_equipe') else 0
+        return Response({
+            'inicio': inicio.isoformat(), 'fim': fim.isoformat(), 'cargas': cargas,
+            'avulsas': CargaAvulsaSerializer(avulsas, many=True).data,
+            'capacidade_padrao': config.carregamento_capacidade_dia,
+            'carregamento': regras.carregamento_por_dia(dias, cargas, avulsas, capacidades, config.carregamento_capacidade_dia),
+        })
+
+
+class MatrizCapacidadeView(APIView):
+    """Capacidade de um dia: {data, capacidade, observacao}; capacidade vazia volta ao padrão."""
+
+    permission_classes = [PodeUsar]
+
+    def put(self, request):
+        filial = _filial(request)
+        dia = _data(request.data.get('data'))
+        if not dia:
+            return Response({'detail': 'Informe o dia.'}, status=status.HTTP_400_BAD_REQUEST)
+        valor = request.data.get('capacidade')
+        if valor in (None, ''):
+            CapacidadeCarregamento.objects.filter(filial=filial, data=dia).delete()
+            return Response({'data': dia.isoformat(), 'capacidade': None})
+        try:
+            capacidade = int(Decimal(str(valor)))
+        except Exception:
+            return Response({'detail': 'Capacidade inválida.'}, status=status.HTTP_400_BAD_REQUEST)
+        if capacidade < 0 or capacidade > 100000:
+            return Response({'detail': 'Capacidade fora do esperado.'}, status=status.HTTP_400_BAD_REQUEST)
+        obj, _ = CapacidadeCarregamento.objects.update_or_create(
+            filial=filial, data=dia,
+            defaults={'capacidade': capacidade, 'observacao': (request.data.get('observacao') or '')[:255]})
+        return Response({'data': dia.isoformat(), 'capacidade': obj.capacidade, 'observacao': obj.observacao})
+
+
+class CargaAvulsaViewSet(_CadastroFilial):
+    permission_classes = [PodeUsar]
+    serializer_class = CargaAvulsaSerializer
+    model = CargaAvulsa
+
+    def perform_create(self, serializer):
+        serializer.save(filial=_filial(self.request), criado_por=self.request.user)

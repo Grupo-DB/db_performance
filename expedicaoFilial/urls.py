@@ -1,7 +1,8 @@
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 
-from .views import (AgendaView, ConfigView, DemandaView, ErpView, EstoqueView, EuView, FormaEntregaViewSet,
+from .views import (AgendaView, AvisoReajusteViewSet, CargaAvulsaViewSet, MatrizCapacidadeView, PrecoTabelaViewSet,
+                    ReajusteViewSet, ConfigView, DemandaView, ErpView, EstoqueView, EuView, FormaEntregaViewSet,
                     FreteCidadeViewSet, InfoEntregaViewSet, MatrizAnotacaoView, MatrizCargasView, MatrizPedidosView,
                     MotoristaViewSet, MovimentoEstoqueViewSet, ProdutoFilialViewSet, ProgramacaoViewSet,
                     RetiraView, TransferenciaAcaoView, TransferenciasView)
@@ -15,6 +16,10 @@ router.register(r'fretes', FreteCidadeViewSet, basename='expfil-frete')
 router.register(r'info-entregas', InfoEntregaViewSet, basename='expfil-info-entrega')
 router.register(r'movimentos', MovimentoEstoqueViewSet, basename='expfil-movimento')
 router.register(r'erp', ErpView, basename='expfil-erp')
+router.register(r'precos', PrecoTabelaViewSet, basename='expfil-preco')
+router.register(r'reajustes', ReajusteViewSet, basename='expfil-reajuste')
+router.register(r'avisos-reajuste', AvisoReajusteViewSet, basename='expfil-aviso-reajuste')
+router.register(r'cargas-avulsas', CargaAvulsaViewSet, basename='expfil-carga-avulsa')
 
 urlpatterns = [
     path('eu/', EuView.as_view(), name='expfil-eu'),
@@ -28,4 +33,5 @@ urlpatterns = [
     path('matriz/pedidos/', MatrizPedidosView.as_view(), name='expfil-matriz-pedidos'),
     path('matriz/pedidos/<int:pedido>/', MatrizAnotacaoView.as_view(), name='expfil-matriz-anotacao'),
     path('matriz/cargas/', MatrizCargasView.as_view(), name='expfil-matriz-cargas'),
+    path('matriz/capacidade/', MatrizCapacidadeView.as_view(), name='expfil-matriz-capacidade'),
 ] + router.urls

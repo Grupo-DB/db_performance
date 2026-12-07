@@ -16,8 +16,9 @@ from pathlib import Path
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from expedicaoFilial import erp_filial, sincronizacao
-from expedicaoFilial.models import ConfigFilial, FormaEntrega, FreteCidade, InfoEntregaCliente, Motorista, ProdutoFilial
+from expedicaoFilial import erp_filial, regras, sincronizacao
+from expedicaoFilial.models import (AvisoReajuste, ConfigFilial, FormaEntrega, FreteCidade, InfoEntregaCliente,
+                                   Motorista, PrecoTabela, ProdutoFilial, Reajuste)
 
 ARQUIVO = Path(__file__).resolve().parents[2] / 'dados' / 'dados_iniciais_mpa.json'
 
@@ -93,6 +94,24 @@ class Command(BaseCommand):
                 filial=filial, cliente=info['cliente'].upper(), observacao=info['observacao'],
                 defaults={'cidade': info['cidade']})
             n['infos'] += int(c)
+        # Aba TABELA: só na primeira vez (depois quem mantém os preços é a tela).
+        if not PrecoTabela.objects.filter(filial=filial).exists():
+            for p in dados.get('precos', []):
+                PrecoTabela.objects.create(
+                    filial=filial, linha=p['linha'], produto=p['produto'], embalagem=p['embalagem'],
+                    unidade=p['unidade'], frete=p['frete'], ordem=p['ordem'],
+                    **{k: (_dec(p[k]) if p[k] is not None else None) for k in ('preco_gc', 'preco_mc', 'preco_revenda')})
+                n['precos'] = n.get('precos', 0) + 1
+        # Aba AVISO REAJUSTE: vira a primeira rodada, se ainda não há nenhuma.
+        rj = dados.get('reajuste')
+        if rj and not Reajuste.objects.filter(filial=filial).exists():
+            reajuste = Reajuste.objects.create(filial=filial, nome=rj['nome'])
+            for a in rj['avisos']:
+                nome, cod = regras.separar_cliente_codigo(a['texto'])
+                AvisoReajuste.objects.create(reajuste=reajuste, cliente=nome[:120], cliente_cod=cod,
+                                             tabela=a['tabela'].upper()[:60], observacao=a['observacao'][:255],
+                                             avisado=a['avisado'])
+            n['avisos'] = len(rj['avisos'])
         religados = sincronizacao.remapear_itens(filial)
         self.stdout.write(self.style.SUCCESS(
             f"Filial {filial}: criados {n} | equipe {config.repcods_equipe} | itens religados {religados}"))

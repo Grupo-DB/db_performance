@@ -3,8 +3,9 @@ from decimal import Decimal
 from rest_framework import serializers
 
 from . import regras
-from .models import (AnotacaoMatriz, ConfigFilial, FormaEntrega, FreteCidade, InfoEntregaCliente, ItemProgramacao,
-                     MovimentoEstoque, Motorista, ProdutoFilial, Programacao, nome_usuario)
+from .models import (AnotacaoMatriz, AvisoReajuste, CapacidadeCarregamento, CargaAvulsa, ConfigFilial, FormaEntrega,
+                     FreteCidade, InfoEntregaCliente, ItemProgramacao, MovimentoEstoque, Motorista, PrecoTabela,
+                     ProdutoFilial, Programacao, Reajuste, nome_usuario)
 
 
 class ConfigFilialSerializer(serializers.ModelSerializer):
@@ -243,4 +244,91 @@ class InfoEntregaClienteSerializer(serializers.ModelSerializer):
         valor = (valor or '').strip().upper()
         if not valor:
             raise serializers.ValidationError('Informe o cliente.')
+        return valor
+
+
+class PrecoTabelaSerializer(serializers.ModelSerializer):
+    """`revenda_com_frete` = revenda + % de frete da configuração (colunas G/H da aba TABELA)."""
+
+    frete_valor = serializers.SerializerMethodField()
+    revenda_com_frete = serializers.SerializerMethodField()
+    atualizado_por_nome = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PrecoTabela
+        fields = ['id', 'filial', 'linha', 'produto', 'embalagem', 'unidade', 'preco_gc', 'preco_mc', 'preco_revenda',
+                  'frete', 'ordem', 'ativo', 'observacao', 'frete_valor', 'revenda_com_frete', 'atualizado_em',
+                  'atualizado_por_nome']
+        read_only_fields = ['filial', 'atualizado_em']
+
+    def validate_produto(self, valor):
+        valor = ' '.join((valor or '').split()).upper()
+        if not valor:
+            raise serializers.ValidationError('Informe o produto.')
+        return valor
+
+    def validate_linha(self, valor):
+        return ' '.join((valor or '').split()).upper()
+
+    def get_frete_valor(self, obj):
+        return regras.frete_tabela(obj, self.context['config'])[0]
+
+    def get_revenda_com_frete(self, obj):
+        return regras.frete_tabela(obj, self.context['config'])[1]
+
+    def get_atualizado_por_nome(self, obj):
+        return nome_usuario(obj.atualizado_por) if obj.atualizado_por_id else ''
+
+
+class AvisoReajusteSerializer(serializers.ModelSerializer):
+    avisado_por_nome = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AvisoReajuste
+        fields = ['id', 'reajuste', 'cliente_cod', 'cliente', 'cidade', 'vendedor', 'tabela', 'observacao', 'avisado',
+                  'avisado_em', 'avisado_por_nome']
+        read_only_fields = ['avisado_em', 'avisado_por_nome']
+
+    def validate_cliente(self, valor):
+        valor = ' '.join((valor or '').split()).upper()
+        if not valor:
+            raise serializers.ValidationError('Informe o cliente.')
+        return valor
+
+    def get_avisado_por_nome(self, obj):
+        return nome_usuario(obj.avisado_por) if obj.avisado_por_id else ''
+
+
+class ReajusteSerializer(serializers.ModelSerializer):
+    total = serializers.IntegerField(read_only=True, default=0)
+    avisados = serializers.IntegerField(read_only=True, default=0)
+
+    class Meta:
+        model = Reajuste
+        fields = ['id', 'filial', 'nome', 'vigencia', 'encerrado', 'observacao', 'criado_em', 'total', 'avisados']
+        read_only_fields = ['filial', 'criado_em']
+
+    def validate_nome(self, valor):
+        valor = ' '.join((valor or '').split())
+        if not valor:
+            raise serializers.ValidationError('Dê um nome ao reajuste (ex.: Reajuste janeiro/2027).')
+        return valor
+
+
+class CapacidadeCarregamentoSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CapacidadeCarregamento
+        fields = ['id', 'data', 'capacidade', 'observacao']
+
+
+class CargaAvulsaSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CargaAvulsa
+        fields = ['id', 'filial', 'data', 'descricao', 'motorista', 'volumes', 'observacao']
+        read_only_fields = ['filial']
+
+    def validate_descricao(self, valor):
+        valor = ' '.join((valor or '').split()).upper()
+        if not valor:
+            raise serializers.ValidationError('Descreva a carga (ex.: CIMENTO).')
         return valor

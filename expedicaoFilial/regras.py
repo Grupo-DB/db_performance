@@ -11,6 +11,7 @@ Contas da planilha PEDIDOS_TESTE_automatizado, sem banco e sem SGA (testáveis).
   fechadas, cobertura em dias úteis, arredondado para palete cheio.
 """
 import math
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -397,3 +398,78 @@ def para_decimal(valor) -> Decimal | None:
     if valor in (None, ''):
         return None
     return Decimal(str(valor))
+
+
+# ── Aba TABELA ──────────────────────────────────────────────────────────────
+
+def frete_tabela(preco, config) -> tuple[float | None, float | None]:
+    """
+    (valor do frete, revenda + frete) de uma linha da tabela — colunas G e H da
+    planilha: G = revenda × % (argamassa 9,86% / cal 8,64%), H = revenda + G.
+    Sem preço de revenda ou sem tipo de frete, os dois ficam vazios.
+    """
+    if preco.preco_revenda is None or not preco.frete:
+        return None, None
+    pct = config.frete_pct_cal if preco.frete == 'cal' else config.frete_pct_argamassa
+    valor = f(preco.preco_revenda) * f(pct) / 100
+    return round(valor, 2), round(f(preco.preco_revenda) + valor, 2)
+
+
+# ── Aba AVISO REAJUSTE ──────────────────────────────────────────────────────
+
+_COD_NO_FIM = re.compile(r'^(?P<nome>.*?)[\s\-–]+(?P<cod>\d{2,7})\s*$')
+
+
+def separar_cliente_codigo(texto: str) -> tuple[str, int | None]:
+    """'FERRAGEM SANTOS - 15072' → ('FERRAGEM SANTOS', 15072); 'CREMA 7124' também; sem número fica o nome."""
+    texto = ' '.join((texto or '').split())
+    m = _COD_NO_FIM.match(texto)
+    if not m or not m.group('nome').strip(' -–'):
+        return texto.upper(), None
+    return m.group('nome').strip(' -–').upper(), int(m.group('cod'))
+
+
+# ── Aba CARREGAMENTO ────────────────────────────────────────────────────────
+
+KG_SACO_CAPACIDADE = 20
+
+
+def volumes_capacidade(carga: dict) -> float:
+    """
+    Quanto a carga ocupa da capacidade, em sacos. Transferência para a filial
+    não conta (na planilha a linha TRANSF fica sem número). Carga cuja
+    quantidade vem em toneladas (o cimento da Buenas: 15 "volumes" = 15 t)
+    vira sacos de 20 kg — os 750 que a planilha lança.
+    """
+    if carga.get('transferencia') and not carga.get('clientes'):
+        return 0.0
+    volumes, peso_t = f(carga.get('volumes')), f(carga.get('peso_t'))
+    if peso_t > 0 and volumes <= peso_t * 1.01:
+        return round(peso_t * 1000 / KG_SACO_CAPACIDADE, 1)
+    return volumes
+
+
+def carregamento_por_dia(dias: list[date], cargas: list[dict], avulsas: list, capacidades: dict, padrao: int) -> list[dict]:
+    """
+    Por dia: capacidade (a do dia ou a padrão), o que já está carregado e a sobra
+    — a conta "=3000-E2-E3-…" do topo de cada dia na planilha. Entram as cargas
+    da equipe (ver volumes_capacidade) e as lançadas à mão; as outras cargas da
+    matriz e as transferências não disputam esse espaço.
+    """
+    saida = []
+    for d in dias:
+        iso = d.isoformat()
+        do_dia = [c for c in cargas if c.get('data') == iso and c.get('da_equipe')]
+        av = [a for a in avulsas if a.data == d]
+        carregado = sum(volumes_capacidade(c) for c in do_dia) + sum(f(a.volumes) for a in av)
+        cap = capacidades.get(d)
+        capacidade = int(cap.capacidade) if cap else int(padrao)
+        saida.append({
+            'data': iso,
+            'capacidade': capacidade,
+            'capacidade_do_dia': bool(cap),
+            'observacao': cap.observacao if cap else '',
+            'carregado': round(carregado, 1),
+            'sobra': round(capacidade - carregado, 1),
+        })
+    return saida

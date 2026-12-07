@@ -14,8 +14,9 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from . import regras, sincronizacao
-from .models import (ConfigFilial, FormaEntrega, FreteCidade, InfoEntregaCliente, ItemProgramacao, MovimentoEstoque,
-                     Motorista, ProdutoFilial, Programacao)
+from .models import (AvisoReajuste, CapacidadeCarregamento, CargaAvulsa, ConfigFilial, FormaEntrega, FreteCidade,
+                     InfoEntregaCliente, ItemProgramacao, MovimentoEstoque, Motorista, PrecoTabela, ProdutoFilial,
+                     Programacao, Reajuste, nome_usuario)
 
 SEGUNDA = date(2026, 11, 2)  # 26 semanas fechadas: 04/05 a 01/11, como na planilha
 MULTIPLO = [2170, 2410, 2700, 792, 2092, 1680, 1470, 2060, 750, 2650, 1310, 1500, 3160, 1540, 910, 2570, 0, 1310,
@@ -339,3 +340,111 @@ class ComandoTest(TestCase):
         # Rodar de novo não duplica.
         call_command('carregar_dados_filial', '--sem-sga', verbosity=0)
         self.assertEqual(ProdutoFilial.objects.count(), 37)
+
+
+class PrecosReajusteCarregamentoTest(Base):
+    """Abas TABELA, AVISO REAJUSTE e CARREGAMENTO (07/12/2026)."""
+
+    def setUp(self):
+        super().setUp()
+        self.op = User.objects.create_user('op', password='x')
+        self.op.groups.add(Group.objects.create(name='filialOperador'))
+        self.gestor = User.objects.create_user('gestor', password='x')
+        self.gestor.groups.add(Group.objects.create(name='filialGestor'))
+        self.c = APIClient()
+        self.c.force_authenticate(self.op)
+        self.g = APIClient()
+        self.g.force_authenticate(self.gestor)
+
+    def test_frete_da_tabela_igual_planilha(self):
+        # COLANTE AC-I: revenda 15,01 → G14 = 1,479986 e H14 = 16,489986.
+        p = PrecoTabela(preco_revenda=Decimal('15.01'), frete='argamassa')
+        self.assertEqual(regras.frete_tabela(p, self.config), (1.48, 16.49))
+        p.frete = 'cal'
+        self.assertEqual(regras.frete_tabela(p, self.config)[0], round(15.01 * 0.0864, 2))
+        self.assertEqual(regras.frete_tabela(PrecoTabela(preco_revenda=None, frete='cal'), self.config), (None, None))
+
+    def test_preco_so_gestor_grava(self):
+        dados = {'linha': 'primex', 'produto': ' colante  ac-i ', 'preco_revenda': '15.01', 'frete': 'argamassa'}
+        self.assertEqual(self.c.post('/expedicaoFilial/precos/', dados).status_code, 403)
+        r = self.g.post('/expedicaoFilial/precos/', dados)
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual((r.data['produto'], r.data['linha']), ('COLANTE AC-I', 'PRIMEX'))
+        self.assertEqual(r.data['revenda_com_frete'], 16.49)
+        self.assertEqual(self.c.get('/expedicaoFilial/precos/').status_code, 200)
+
+    def test_separar_codigo(self):
+        self.assertEqual(regras.separar_cliente_codigo('FERRAGEM SANTOS - 15072'), ('FERRAGEM SANTOS', 15072))
+        self.assertEqual(regras.separar_cliente_codigo('CREMA 7124'), ('CREMA', 7124))
+        self.assertEqual(regras.separar_cliente_codigo('UNIVERSO  -10624'), ('UNIVERSO', 10624))
+        self.assertEqual(regras.separar_cliente_codigo('AGUAS BELAS - ZETA'), ('AGUAS BELAS - ZETA', None))
+
+    def test_aviso_marca_quem_e_quando(self):
+        rj = self.g.post('/expedicaoFilial/reajustes/', {'nome': 'Reajuste jan/2027'}).data
+        self.assertEqual(self.c.post('/expedicaoFilial/reajustes/', {'nome': 'x'}).status_code, 403)
+        a = self.c.post('/expedicaoFilial/avisos-reajuste/', {'reajuste': rj['id'], 'cliente': 'kastello'}).data
+        self.assertFalse(a['avisado'])
+        r = self.c.patch(f"/expedicaoFilial/avisos-reajuste/{a['id']}/", {'avisado': True}, format='json')
+        self.assertTrue(r.data['avisado'])
+        self.assertIsNotNone(r.data['avisado_em'])
+        self.assertEqual(r.data['avisado_por_nome'], nome_usuario(self.op))
+        r = self.c.post('/expedicaoFilial/avisos-reajuste/marcar/', {'ids': [a['id']], 'avisado': False}, format='json')
+        self.assertEqual(r.data['alterados'], 1)
+        self.assertIsNone(AvisoReajuste.objects.get(pk=a['id']).avisado_em)
+        lista = self.c.get('/expedicaoFilial/reajustes/').data
+        self.assertEqual((lista[0]['total'], lista[0]['avisados']), (1, 0))
+
+    def test_trazer_clientes_nao_repete(self):
+        rj = Reajuste.objects.create(filial=1, nome='R')
+        AvisoReajuste.objects.create(reajuste=rj, cliente='KASTELLO', cliente_cod=2669)
+        clientes = [{'cliente_cod': 2669, 'cliente': 'KASTELLO', 'cidade': 'POA', 'vendedor': 'JAK'},
+                    {'cliente_cod': 864, 'cliente': 'FMA', 'cidade': 'POA', 'vendedor': 'JAK'}]
+        with mock.patch('expedicaoFilial.erp_filial.clientes_da_equipe', return_value=clientes):
+            r = self.c.post(f'/expedicaoFilial/reajustes/{rj.pk}/trazer-clientes/', {'meses': 6}, format='json')
+        self.assertEqual(r.data, {'criados': 1, 'encontrados': 2})
+        self.assertEqual(rj.avisos.count(), 2)
+
+    def test_carregamento_por_dia(self):
+        # Semana de 16/11 da aba CARREGAMENTO: cimento 750 + 1600 + 640, TRANSF sem número.
+        seg = date(2026, 11, 16)
+        cargas = [
+            {'data': '2026-11-16', 'volumes': 15, 'peso_t': 15, 'da_equipe': True, 'clientes': ['CIMENTO GUAIBA']},
+            {'data': '2026-11-16', 'volumes': 1600, 'peso_t': 32, 'da_equipe': True, 'clientes': ['A']},
+            {'data': '2026-11-16', 'volumes': 640, 'peso_t': 15, 'da_equipe': True, 'clientes': ['B']},
+            {'data': '2026-11-16', 'volumes': 1280, 'peso_t': 32, 'da_equipe': False, 'transferencia': True, 'clientes': []},
+            {'data': '2026-11-16', 'volumes': 999, 'peso_t': 20, 'da_equipe': False, 'clientes': ['C']},  # outra equipe
+        ]
+        self.assertEqual(regras.volumes_capacidade(cargas[0]), 750)
+        self.assertEqual(regras.volumes_capacidade(cargas[3]), 0)
+        avulsa = CargaAvulsa(filial=1, data=seg, descricao='X', volumes=Decimal('10'))
+        cap = {seg + timedelta(days=1): CapacidadeCarregamento(filial=1, data=seg + timedelta(days=1), capacidade=3750)}
+        dias = regras.carregamento_por_dia([seg, seg + timedelta(days=1)], cargas, [avulsa], cap, 3000)
+        self.assertEqual((dias[0]['carregado'], dias[0]['sobra']), (3000, 0))
+        self.assertEqual((dias[1]['capacidade'], dias[1]['sobra'], dias[1]['capacidade_do_dia']), (3750, 3750, True))
+
+    def test_capacidade_do_dia_e_volta_ao_padrao(self):
+        r = self.c.put('/expedicaoFilial/matriz/capacidade/', {'data': '2026-12-01', 'capacidade': 3750}, format='json')
+        self.assertEqual(r.data['capacidade'], 3750)
+        self.assertEqual(CapacidadeCarregamento.objects.get().capacidade, 3750)
+        self.c.put('/expedicaoFilial/matriz/capacidade/', {'data': '2026-12-01', 'capacidade': ''}, format='json')
+        self.assertFalse(CapacidadeCarregamento.objects.exists())
+        with mock.patch('expedicaoFilial.erp_filial.cargas_periodo', return_value=[]):
+            self.c.post('/expedicaoFilial/cargas-avulsas/', {'data': '2026-12-01', 'descricao': 'cimento', 'volumes': 750})
+            r = self.c.get('/expedicaoFilial/matriz/cargas/?inicio=2026-12-01&fim=2026-12-02')
+        self.assertEqual(r.data['carregamento'][0]['carregado'], 750)
+        self.assertEqual(r.data['carregamento'][0]['sobra'], 2250)
+        self.assertEqual(r.data['avulsas'][0]['descricao'], 'CIMENTO')
+
+
+class ComandoPrecosTest(TestCase):
+    def test_carrega_tabela_e_aviso(self):
+        call_command('carregar_dados_filial', '--sem-sga', verbosity=0)
+        self.assertEqual(PrecoTabela.objects.count(), 33)
+        colante = PrecoTabela.objects.get(produto='COLANTE AC-I INTERIOR')
+        self.assertEqual((colante.linha, colante.frete, colante.preco_revenda), ('PRIMEX', 'argamassa', Decimal('15.01')))
+        rj = Reajuste.objects.get()
+        self.assertEqual(rj.avisos.filter(avisado=True).count(), 64)
+        self.assertEqual(rj.avisos.get(cliente='FERRAGEM SANTOS').cliente_cod, 15072)
+        call_command('carregar_dados_filial', '--sem-sga', verbosity=0)
+        self.assertEqual(PrecoTabela.objects.count(), 33)
+        self.assertEqual(Reajuste.objects.count(), 1)
