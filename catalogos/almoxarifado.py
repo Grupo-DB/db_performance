@@ -689,6 +689,16 @@ def _primeiro_local(s: pd.Series) -> str:
     return ''
 
 
+def _dias_abaixo(r) -> dict:
+    """Só quando a lista calculou (juntar_abaixo_desde) e o item está abaixo."""
+    dias = getattr(r, 'DIAS_ABAIXO', None)
+    if dias is None or pd.isna(dias):
+        return {}
+    desde = getattr(r, 'ABAIXO_DESDE', None)
+    return {'dias_abaixo': int(dias), 'abaixo_desde': desde.isoformat() if desde else None,
+            'abaixo_ha_mais': desde is None}
+
+
 def _item(r) -> dict:
     falta = max(0.0, float(r.MINIMO) - float(r.SALDO))
     consumo = float(getattr(r, 'CONSUMO_DIA', 0.0) or 0.0)
@@ -726,6 +736,7 @@ def _item(r) -> dict:
         'valor': round(float(r.VALOR), 2),
         'situacao': sit,
         'tem_foto': bool(getattr(r, 'TEM_FOTO', False)),
+        **_dias_abaixo(r),
         **resumo_compra(getattr(r, 'COMPRAS', None)),
     }
 
@@ -1049,6 +1060,93 @@ def resumo(filial: int | None, fonte: str = 'sga', periodo: tuple[date, date] | 
 LISTAS = ('abaixo', 'atencao', 'sem_minimo', 'em_compra', 'sem_foto', 'todos')
 
 
+# ── Há quantos dias o item está abaixo do mínimo (07/12/2026) ───────────────
+# MOVESTOQUE.MESTQESTOQUE é o saldo IMEDIATAMENTE ANTES do movimento (dicionário
+# do SGA) e MESTQQUANT a variação assinada: saldo depois = antes + quant. A data
+# em que o item ficou abaixo é a do último movimento que cruzou o mínimo para
+# baixo (antes >= mínimo > depois). Ordem pela inclusão (MESTQDATAAT, MESTQCOD);
+# a data mostrada é a efetiva do documento (MESTQDATA). Mínimo de hoje: se o
+# mínimo subiu depois, conta desde o último cruzamento do mínimo atual.
+DIAS_ABAIXO_MAX = 1095     # janela da busca; sem cruzamento nela = "mais de 3 anos"
+
+_SQL_HIST_SALDO = """
+    SELECT MESTQESTQ ESTQ, MESTQFIL FIL, CAST(MESTQDATA AS DATE) DIA,
+           MESTQESTOQUE ANTES, MESTQQUANT QUANT
+    FROM MOVESTOQUE
+    WHERE MESTQEMP = :emp AND MESTQTIPO = 0 AND MESTQREF = 0 AND MESTQQUANT <> 0
+      AND MESTQDATA >= :desde {filtro_filial} AND MESTQESTQ IN ({itens})
+    ORDER BY MESTQESTQ, MESTQDATAAT, MESTQCOD
+"""
+
+
+def abaixo_desde(mov: pd.DataFrame, minimos: dict[int, float]) -> dict[int, date]:
+    """{item: dia do último cruzamento do mínimo para baixo}. Item sem cruzamento
+    na janela não entra (abaixo desde antes dela, ou sem movimento).
+
+    Com várias filiais (mínimo somado), o saldo total é a soma do saldo de cada
+    filial: a que ainda não mexeu entra com o "antes" do 1º movimento dela.
+    `mov` vem ordenado por item e pela ordem de inclusão.
+    """
+    res: dict[int, date] = {}
+    if mov is None or mov.empty:
+        return res
+    for cod, g in mov.groupby('ESTQ', sort=False):
+        minimo = _num(minimos.get(int(cod)))
+        if minimo <= 0:
+            continue
+        fil = g.FIL.astype(int).tolist()
+        antes = [_num(v) for v in g.ANTES]
+        quant = [_num(v) for v in g.QUANT]
+        saldos: dict[int, float] = {}
+        for f, a in zip(fil, antes):
+            saldos.setdefault(f, a)
+        total = sum(saldos.values())
+        for f, a, q, dia in zip(fil, antes, quant, g.DIA):
+            antes_total = total - saldos[f] + a
+            saldos[f] = a + q
+            total = antes_total + q
+            if antes_total >= minimo > total:
+                res[int(cod)] = pd.Timestamp(dia).date()
+    return res
+
+
+def _ler_abaixo_desde(filial: int | None, minimos: dict[int, float], hoje: date) -> dict[int, date] | None:
+    """Informação extra: se a consulta falhar, a lista segue sem a coluna (None)."""
+    codigos = sorted(int(c) for c in minimos)
+    if not codigos:
+        return {}
+    params = {'emp': EMPRESA, 'desde': hoje - timedelta(days=DIAS_ABAIXO_MAX)}
+    if filial is not None:
+        params['fil'] = filial
+    sql = _SQL_HIST_SALDO.format(filtro_filial='' if filial is None else 'AND MESTQFIL = :fil',
+                                 itens=','.join(map(str, codigos)))
+    chave = f'almox:hist:{"todas" if filial is None else filial}:{hoje.isoformat()}:{hash(tuple(codigos))}'
+    try:
+        mov = _cacheado(chave, CACHE_SEG, lambda: _ler(sql, **params))
+    except Exception:
+        logger.exception('almoxarifado: falha ao ler o histórico de saldo')
+        return None
+    return abaixo_desde(mov, minimos)
+
+
+def juntar_abaixo_desde(df: pd.DataFrame, filial: int | None, hoje: date | None = None) -> pd.DataFrame:
+    """ABAIXO_DESDE (date) e DIAS_ABAIXO nos itens abaixo do mínimo; NaN/None se
+    não abaixo. Abaixo sem cruzamento na janela: ABAIXO_DESDE None e
+    DIAS_ABAIXO = DIAS_ABAIXO_MAX + 1 (a tela mostra "> 3 anos")."""
+    hoje = hoje or date.today()
+    abaixo = df[df.ABAIXO]
+    if abaixo.empty:
+        return df
+    datas = _ler_abaixo_desde(filial, {int(c): float(m) for c, m in zip(abaixo.ESTQCOD, abaixo.MINIMO)}, hoje)
+    if datas is None:
+        return df
+    desde = [datas.get(int(c)) if a else None for c, a in zip(df.ESTQCOD, df.ABAIXO)]
+    df = df.assign(ABAIXO_DESDE=desde)
+    df['DIAS_ABAIXO'] = [((hoje - d).days if d else DIAS_ABAIXO_MAX + 1) if a else None
+                         for d, a in zip(desde, df.ABAIXO)]
+    return df
+
+
 def filtrar_itens(df: pd.DataFrame, grupos: pd.DataFrame, grupo: int | None, lista: str) -> pd.DataFrame:
     """Itens de um grupo (qualquer nível, com descendentes) ou de todos, por lista."""
     if grupo is not None:
@@ -1075,7 +1173,7 @@ def filtrar_itens(df: pd.DataFrame, grupos: pd.DataFrame, grupo: int | None, lis
 def listar_itens(filial: int | None, grupo: int | None, lista: str, fonte: str = 'sga',
                  periodo: tuple[date, date] | None = None) -> dict:
     df, erp, _ = _preparado(filial, fonte, periodo)
-    sel = filtrar_itens(df, erp['grupos'], grupo, lista)
+    sel = juntar_abaixo_desde(filtrar_itens(df, erp['grupos'], grupo, lista), filial)
     return {'filial': filial, 'fonte': fonte, 'grupo': grupo, 'lista': lista, 'total': int(len(sel)),
             'itens': [_item(r) for r in sel.itertuples()]}
 

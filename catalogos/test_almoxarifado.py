@@ -288,6 +288,49 @@ class CompraEmAndamentoTests(SimpleTestCase):
         self.assertEqual(coleta['detalhe'], '4 cotações, 3 respondidas')
 
 
+class DiasAbaixoTests(SimpleTestCase):
+    """Há quantos dias o item está abaixo do mínimo, pelo saldo antes de cada movimento."""
+
+    @staticmethod
+    def mov(linhas):
+        return pd.DataFrame(linhas, columns=['ESTQ', 'FIL', 'DIA', 'ANTES', 'QUANT'])
+
+    def test_ultimo_cruzamento_para_baixo(self):
+        mov = self.mov([
+            (1, 0, date(2026, 11, 1), 13, -6),   # 7: segue >= 6
+            (1, 0, date(2026, 11, 7), 7, -6),    # 1: cruzou
+            (1, 0, date(2026, 11, 20), 1, 12),   # 13: voltou
+            (1, 0, date(2026, 12, 4), 13, -12),  # 1: cruzou de novo — esta vale
+            (1, 0, date(2026, 12, 5), 1, -1),    # 0: já estava abaixo
+            (2, 0, date(2026, 12, 1), 0, -1),    # sempre abaixo: sem cruzamento
+        ])
+        self.assertEqual(a.abaixo_desde(mov, {1: 6, 2: 3}), {1: date(2026, 12, 4)})
+
+    def test_varias_filiais_somam_o_saldo(self):
+        # Mínimo somado 10. Filial 1 parada com 6; filial 0 cai de 5 para 3 → total 11 → 9.
+        mov = self.mov([
+            (1, 0, date(2026, 12, 1), 5, -1),    # total 11 → 10 (não cruzou)
+            (1, 1, date(2026, 12, 2), 6, 0.5),   # 10 → 10,5
+            (1, 0, date(2026, 12, 3), 4, -1),    # 10,5 → 9,5: cruzou
+        ])
+        self.assertEqual(a.abaixo_desde(mov, {1: 10}), {1: date(2026, 12, 3)})
+
+    def test_lista_marca_dias_so_dos_abaixo(self):
+        df = a.preparar_itens(pd.DataFrame([item(1, 12, 1, 6), item(2, 12, 0, 3), item(3, 12, 9, 5)]), GRUPOS)
+        mov = self.mov([(1, 0, date(2026, 12, 4), 13, -12)])
+        orig = a._ler_abaixo_desde
+        a._ler_abaixo_desde = lambda fil, minimos, hoje: a.abaixo_desde(mov, minimos)
+        try:
+            df = a.juntar_abaixo_desde(df, 0, hoje=date(2026, 12, 7))
+        finally:
+            a._ler_abaixo_desde = orig
+        itens = {i['codigo']: i for i in map(a._item, df.itertuples())}
+        self.assertEqual((itens[1]['dias_abaixo'], itens[1]['abaixo_desde']), (3, '2026-12-04'))
+        self.assertTrue(itens[2]['abaixo_ha_mais'])
+        self.assertEqual(itens[2]['dias_abaixo'], a.DIAS_ABAIXO_MAX + 1)
+        self.assertNotIn('dias_abaixo', itens[3])
+
+
 class FotoTests(SimpleTestCase):
     """Marca quem tem foto no SGA (ESTOQUEFOTO) e reduz a foto para a tela."""
 
