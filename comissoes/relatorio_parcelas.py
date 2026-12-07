@@ -98,6 +98,11 @@ def _rec_valido(rec: str) -> str:
 # representante próprio no cadastro (CLIREP) = erro de lançamento: vale o do cliente,
 # e a nota entra na lista "corrigir no SGA". Nota com master e cliente do próprio
 # master (ou sem representante) = venda direta: grupo à parte, fora da comissão.
+# A troca só vale quando o representante do cliente também está ligado a um master
+# (REPREPREF > 0: Agroforte, O Dinamarques, Zink LTDA…), que são os que a planilha de
+# comissões paga. Cliente cadastrado com representante sem master (JOAO HENRIQUE ZINK
+# pessoa física, MATEUS BRITTO, DANIEL MOREIRA, CYRO, inativos…) continua venda direta:
+# a planilha nunca pagou essas notas (conferência de 07/12/2026: R$ 254 mil de comissão).
 VENDA_DIRETA = 'VENDA DIRETA (MASTER)'
 
 _SQL_REP_COLUNAS = """
@@ -125,7 +130,8 @@ def aplicar_representante(df: pd.DataFrame) -> pd.DataFrame:
     rep_cli = df['REP_CLIENTE'].fillna('').str.strip().str.upper()
     nota_master = df['NOTA_MASTER'].fillna(0).astype(int) == 1
     cli_master = df['CLIENTE_MASTER'].fillna(0).astype(int) == 1
-    corrigir = nota_master & (rep_cli != '') & ~cli_master
+    master_do_cli = df['MASTER_CLIENTE'].fillna('').str.strip() != '' if 'MASTER_CLIENTE' in df else rep_cli != ''
+    corrigir = nota_master & (rep_cli != '') & ~cli_master & master_do_cli
     direta = nota_master & ~corrigir
     df['REP_ORIGINAL'] = rep_nota
     df['REP_CORRIGIDO'] = corrigir

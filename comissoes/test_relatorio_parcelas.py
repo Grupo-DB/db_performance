@@ -138,10 +138,12 @@ class RepresentanteDaComissaoTests(SimpleTestCase):
             {'REP_NOTA': 'Everton', 'MASTER_NOTA': None, 'REP_CLIENTE': 'Everton', 'MASTER_CLIENTE': None, 'NOTA_MASTER': 1, 'CLIENTE_MASTER': 1},
             # master na nota e cliente sem rep: venda direta
             {'REP_NOTA': 'Ildomar', 'MASTER_NOTA': None, 'REP_CLIENTE': None, 'MASTER_CLIENTE': None, 'NOTA_MASTER': 1, 'CLIENTE_MASTER': 0},
+            # master na nota e cliente com rep SEM master (a planilha não paga): venda direta
+            {'REP_NOTA': 'Ildomar', 'MASTER_NOTA': None, 'REP_CLIENTE': 'Daniel Moreira', 'MASTER_CLIENTE': None, 'NOTA_MASTER': 1, 'CLIENTE_MASTER': 0},
         ])
         r = aplicar_representante(df)
-        self.assertEqual(list(r.REPRESENTANTE), ['MATEUS', 'JOAO ZINK', VENDA_DIRETA, VENDA_DIRETA])
-        self.assertEqual(list(r.MASTER), ['ILDOMAR', 'EVERTON', 'EVERTON', 'ILDOMAR'])
-        self.assertEqual(list(r.REP_CORRIGIDO), [False, True, False, False])
-        self.assertEqual(list(r.VENDA_DIRETA), [False, False, True, True])
+        self.assertEqual(list(r.REPRESENTANTE), ['MATEUS', 'JOAO ZINK', VENDA_DIRETA, VENDA_DIRETA, VENDA_DIRETA])
+        self.assertEqual(list(r.MASTER), ['ILDOMAR', 'EVERTON', 'EVERTON', 'ILDOMAR', 'ILDOMAR'])
+        self.assertEqual(list(r.REP_CORRIGIDO), [False, True, False, False, False])
+        self.assertEqual(list(r.VENDA_DIRETA), [False, False, True, True, True])
         self.assertEqual(r.REP_ORIGINAL[1], 'EVERTON')
