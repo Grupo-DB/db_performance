@@ -267,6 +267,18 @@ class ProdutorViewSet(viewsets.ModelViewSet):
         p.save(update_fields=['ajuste_cadastro', 'ajuste_pedido_em', 'atualizado_em'])
         return Response(self.get_serializer(p).data)
 
+    @action(detail=True, methods=['get'])
+    def compras(self, request, pk=None):
+        """Histórico completo de compras no SGA (todos os pedidos, de qualquer ano)."""
+        p = self.get_object()
+        if not p.cliente_sga:
+            return Response({'detail': 'Este produtor não está ligado a um cliente do SGA.'}, status=400)
+        try:
+            return Response(erp_agro.compras_cliente(p.cliente_sga))
+        except Exception as exc:
+            logger.warning('Comercial Agro: compras do SGA indisponíveis: %s', exc)
+            return Response({'detail': 'Não consegui ler as compras no SGA agora.'}, status=503)
+
     @action(detail=True, methods=['post'])
     def car(self, request, pk=None):
         """Liga (ou desliga, com codigo vazio) o imóvel do CAR ao produtor."""

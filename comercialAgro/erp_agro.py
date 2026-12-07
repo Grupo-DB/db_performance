@@ -336,3 +336,51 @@ def ultimas_compras(clientes) -> dict[int, date]:
         GROUP BY P.PEDCLI
     """)
     return {int(l['c']): l['u'] for l in linhas if l['u']}
+
+
+def compras_cliente(cliente: int) -> dict:
+    """Histórico completo de compras do cliente (07/12/2026): todos os pedidos ativos, de qualquer
+    época e produto, item a item, com o resumo por ano. `agro` marca o item dos grupos agro (o
+    resto é construção civil, cal industrial…). Toneladas pelo ESTQPESO, como no resto do app;
+    `saldo_t` é o que o pedido ainda tem a carregar — só em pedido de até SALDO_DIAS (há saldo antigo
+    nunca baixado no SGA). Pedido com a data vazia do SGA (1899-12-30) fica de fora."""
+    linhas = base._limpar(base._rows(f"""
+        SELECT P.PEDNUM pedido, CAST(P.PEDDATA AS DATE) data, P.PEDFIL filial, R.REPNOME vendedor,
+               E.ESTQNOME produto, ESP.ESPSIGLA unidade, I.IPEDQUANT quantidade, I.IPEDUNIT unitario,
+               I.IPEDQUANT * I.IPEDUNIT valor, {_TONS} toneladas, {_SALDO_TONS} saldo_t,
+               CASE WHEN E.ESTQGALM IN ({_AGRO}) THEN 1 ELSE 0 END agro
+        FROM PEDIDO P
+        JOIN ITEMPEDIDO I ON I.IPEDPED = P.PEDNUM
+        JOIN ESTOQUE E ON E.ESTQCOD = I.IPEDESTQ
+        LEFT JOIN ESPECIE ESP ON ESP.ESPCOD = E.ESTQESP
+        LEFT JOIN REPRESENTANTE R ON R.REPCOD = P.PEDREP
+        WHERE P.PEDSIT = 0 AND P.PEDCLI = :cli AND P.PEDDATA >= '1901-01-01'
+        ORDER BY P.PEDDATA DESC, P.PEDNUM DESC
+    """, cli=int(cliente)))
+    corte = date.today() - timedelta(days=SALDO_DIAS)
+    itens, anos = [], {}
+    for l in linhas:
+        item = {
+            'pedido': int(l['pedido']), 'data': l['data'], 'filial': l.get('filial'),
+            'vendedor': (l.get('vendedor') or '').strip(), 'produto': (l.get('produto') or '').strip(),
+            'unidade': (l.get('unidade') or '').strip(), 'quantidade': round(float(l['quantidade'] or 0), 3),
+            'unitario': round(float(l['unitario'] or 0), 2), 'valor': round(float(l['valor'] or 0), 2),
+            'toneladas': round(float(l['toneladas'] or 0), 2),
+            'saldo_t': round(max(0.0, float(l['saldo_t'] or 0)), 2) if l['data'] >= corte else 0.0,
+            'agro': bool(l['agro']),
+        }
+        itens.append(item)
+        a = anos.setdefault(item['data'].year, {'ano': item['data'].year, 'pedidos': set(), 'toneladas': 0.0,
+                                                 'valor': 0.0, 'toneladas_agro': 0.0, 'valor_agro': 0.0})
+        a['pedidos'].add(item['pedido'])
+        a['toneladas'] += item['toneladas']
+        a['valor'] += item['valor']
+        if item['agro']:
+            a['toneladas_agro'] += item['toneladas']
+            a['valor_agro'] += item['valor']
+    resumo = [{**a, 'pedidos': len(a['pedidos']), **{k: round(a[k], 2) for k in
+               ('toneladas', 'valor', 'toneladas_agro', 'valor_agro')}}
+              for a in sorted(anos.values(), key=lambda x: -x['ano'])]
+    return {'cliente': int(cliente), 'itens': itens, 'anos': resumo,
+            'primeira_compra': itens[-1]['data'] if itens else None,
+            'ultima_compra': itens[0]['data'] if itens else None}

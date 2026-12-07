@@ -200,3 +200,52 @@ class CenarioMercadoTests(TestCase):
                                                                           'culturas': ['Banana'], 'crescimento_pct': 10}, format='json')
         self.assertEqual(r.status_code, 400)
         self.assertEqual(set(r.data), {'t_ha', 'ciclo_anos', 'culturas'})
+
+
+class ComprasClienteTests(TestCase):
+    """Histórico completo de compras do cliente no cartão da Prospecção (07/12/2026)."""
+
+    LINHAS = [
+        {'pedido': 2, 'data': date(2026, 11, 30), 'filial': 0, 'vendedor': 'EVERTON ', 'produto': 'CALCARIO GRANEL',
+         'unidade': 'TN', 'quantidade': 150, 'unitario': 115, 'valor': 17250, 'toneladas': 150, 'saldo_t': 149, 'agro': 1},
+        {'pedido': 2, 'data': date(2026, 11, 30), 'filial': 0, 'vendedor': 'EVERTON', 'produto': 'ARGAMASSA',
+         'unidade': 'SC', 'quantidade': 100, 'unitario': 20, 'valor': 2000, 'toneladas': 2, 'saldo_t': -1, 'agro': 0},
+        {'pedido': 1, 'data': date(2024, 3, 1), 'filial': 0, 'vendedor': None, 'produto': 'CALCARIO GRANEL',
+         'unidade': 'TN', 'quantidade': 500, 'unitario': 80, 'valor': 40000, 'toneladas': 500, 'saldo_t': 0, 'agro': 1},
+    ]
+
+    def test_resumo_por_ano_e_itens(self):
+        from . import erp_agro
+        with mock.patch.object(erp_agro.base, '_rows', return_value=self.LINHAS), \
+                mock.patch.object(erp_agro.base, '_limpar', side_effect=lambda x: x):
+            d = erp_agro.compras_cliente(73)
+        self.assertEqual(len(d['itens']), 3)
+        self.assertEqual(d['ultima_compra'], date(2026, 11, 30))
+        self.assertEqual(d['primeira_compra'], date(2024, 3, 1))
+        a26 = d['anos'][0]
+        self.assertEqual((a26['ano'], a26['pedidos'], a26['toneladas'], a26['toneladas_agro']), (2026, 1, 152, 150))
+        self.assertEqual(a26['valor_agro'], 17250)
+        self.assertEqual(d['itens'][1]['saldo_t'], 0.0)  # saldo negativo do SGA vira zero
+        self.assertEqual(d['itens'][0]['vendedor'], 'EVERTON')
+
+    def test_saldo_antigo_nao_conta(self):
+        from . import erp_agro
+        antigo = [{**self.LINHAS[2], 'saldo_t': 300}]
+        with mock.patch.object(erp_agro.base, '_rows', return_value=antigo), \
+                mock.patch.object(erp_agro.base, '_limpar', side_effect=lambda x: x):
+            self.assertEqual(erp_agro.compras_cliente(73)['itens'][0]['saldo_t'], 0.0)
+
+    def test_rota_exige_cliente_do_sga(self):
+        u = User.objects.create_user('gestor2')
+        u.groups.add(Group.objects.get_or_create(name='agroGestor')[0])
+        c = APIClient()
+        c.force_authenticate(u)
+        p = Produtor.objects.create(nome='Prospect')
+        self.assertEqual(c.get(f'/comercialAgro/produtores/{p.id}/compras/').status_code, 400)
+        p.cliente_sga = 73
+        p.save()
+        from . import erp_agro
+        with mock.patch.object(erp_agro, 'compras_cliente', return_value={'itens': [], 'anos': []}) as f:
+            r = c.get(f'/comercialAgro/produtores/{p.id}/compras/')
+        self.assertEqual(r.status_code, 200, r.data)
+        f.assert_called_once_with(73)
