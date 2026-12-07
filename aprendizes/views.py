@@ -13,7 +13,7 @@ from rest_framework.response import Response
 from avaliacoes.management.models import Colaborador
 
 from . import jovem_aprendiz
-from .models import Acompanhamento, AvaliacaoJovemAprendiz, ConviteAutoavaliacao, Etapa
+from .models import Acompanhamento, AvaliacaoJovemAprendiz, ConviteAutoavaliacao, Etapa, ParticipanteJovemAprendiz
 from .permissions import IsRHAcompanhamento
 from .importacao import _dados_do_colaborador, importar_linhas
 from .regras import vencimentos
@@ -180,11 +180,16 @@ class AvaliacaoJovemAprendizViewSet(viewsets.ModelViewSet):
         if q:
             qs = qs.filter(nome__icontains=q)
         avaliados = set(AvaliacaoJovemAprendiz.objects.exclude(colaborador=None).values_list('colaborador_id', flat=True))
+        no_programa = set(ParticipanteJovemAprendiz.objects.filter(ativo=True).exclude(colaborador=None)
+                          .values_list('colaborador_id', flat=True))
         lista = []
-        for c in qs.order_by('nome')[:60]:
+        for c in qs.order_by('nome')[:200]:
             d = _dados_do_colaborador(c)
-            lista.append({'id': c.id, 'nome': d['nome'], 'setor': d['setor'], 'cargo': d['cargo'], 'ja_avaliado': c.id in avaliados})
-        return Response(lista)
+            lista.append({'id': c.id, 'nome': d['nome'], 'setor': d['setor'], 'cargo': d['cargo'], 'ja_avaliado': c.id in avaliados,
+                          'no_programa': c.id in no_programa})
+        # Quem está no programa vem primeiro (07/12/2026); o resto continua valendo (jovem sem o contrato no cadastro).
+        lista.sort(key=lambda j: not j['no_programa'])
+        return Response(lista[:60])
 
     @action(detail=False, methods=['get'])
     def comparativo(self, request):
@@ -218,6 +223,55 @@ class AvaliacaoJovemAprendizViewSet(viewsets.ModelViewSet):
                 'medias': {c: (round(sum(a.get(c, 0) for a in avs) / len(avs), 2) if avs else None) for c in jovem_aprendiz.CHAVES},
             }
         return Response(saida)
+
+
+class ParticipanteJovemViewSet(viewsets.GenericViewSet):
+    """
+    Jovens do Programa Jovem Aprendiz com o que falta de cada um (07/12/2026).
+    GET lista (``?todos=1`` inclui quem saiu); POST inclui à mão {colaborador?, nome, setor};
+    ``<id>/retirar/`` e ``<id>/reincluir/`` mexem no ``ativo`` (o histórico fica).
+    """
+    permission_classes = [IsRHAcompanhamento]
+    queryset = ParticipanteJovemAprendiz.objects.all()
+
+    def list(self, request):
+        from .sincronia import pendencias_participantes
+        return Response(pendencias_participantes(apenas_ativos=request.query_params.get('todos') != '1'))
+
+    def create(self, request):
+        nome = (request.data.get('nome') or '').strip()[:150]
+        colab_id = request.data.get('colaborador') or None
+        colab = Colaborador.objects.select_related('setor', 'cargo').filter(pk=colab_id).first() if colab_id else None
+        if colab:
+            d = _dados_do_colaborador(colab)
+            nome = nome or d['nome']
+        if not nome:
+            return Response({'detail': 'Informe o jovem.'}, status=status.HTTP_400_BAD_REQUEST)
+        existe = ParticipanteJovemAprendiz.objects.filter(colaborador=colab).first() if colab else None
+        if existe:
+            existe.ativo = True
+            existe.save(update_fields=['ativo', 'atualizado_em'])
+            return Response({'id': existe.id}, status=status.HTTP_200_OK)
+        p = ParticipanteJovemAprendiz.objects.create(
+            colaborador=colab, nome=nome, origem=ParticipanteJovemAprendiz.MANUAL,
+            setor=(request.data.get('setor') or (d['setor'] if colab else '') or '')[:150],
+            data_inicio=d['data_admissao'] if colab else None,
+        )
+        return Response({'id': p.id}, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'])
+    def retirar(self, request, pk=None):
+        p = self.get_object()
+        p.ativo = False
+        p.save(update_fields=['ativo', 'atualizado_em'])
+        return Response({'id': p.id, 'ativo': p.ativo})
+
+    @action(detail=True, methods=['post'])
+    def reincluir(self, request, pk=None):
+        p = self.get_object()
+        p.ativo = True
+        p.save(update_fields=['ativo', 'atualizado_em'])
+        return Response({'id': p.id, 'ativo': p.ativo})
 
 
 class ConviteSerializer(serializers.ModelSerializer):

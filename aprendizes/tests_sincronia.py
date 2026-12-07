@@ -99,3 +99,79 @@ class SincroniaColaboradorTests(APITestCase):
         self.assertFalse(Acompanhamento.objects.exists())
         call_command('sincronizar_experiencia', '--aplicar', stdout=open('/dev/null', 'w'))
         self.assertTrue(Acompanhamento.objects.filter(colaborador=c).exists())
+
+
+class ProgramaJovemAprendizTests(APITestCase):
+    """Contrato Jovem Aprendiz entra sozinho no programa (07/12/2026)."""
+
+    def setUp(self):
+        from .models import AvaliacaoJovemAprendiz, ParticipanteJovemAprendiz
+        self.Av, self.P = AvaliacaoJovemAprendiz, ParticipanteJovemAprendiz
+        u = User.objects.create_user('rh', password='x')
+        u.groups.add(Group.objects.create(name='RHGestor'))
+        self.client.force_authenticate(u)
+        self.hoje = timezone.localdate()
+
+    def aprendiz(self, nome='Gabi Souza'):
+        c = criar_colaborador(nome, admissao=self.hoje - timedelta(days=200))
+        c.tipocontrato = 'Jovem Aprendiz'
+        c.save()                                  # passou a ser aprendiz: entra
+        return c
+
+    def test_aprendiz_entra_sozinho_e_nao_vai_para_a_experiencia(self):
+        c = self.aprendiz()
+        p = self.P.objects.get(colaborador=c)
+        self.assertEqual((p.nome, p.setor, p.ativo, p.origem), ('Gabi Souza', 'Expedição', True, self.P.AUTOMATICO))
+        self.assertFalse(Acompanhamento.objects.filter(colaborador=c).exists())
+        c.email = 'g@x.com'
+        c.save()
+        self.assertEqual(self.P.objects.filter(colaborador=c).count(), 1)
+
+    def test_nao_aprendiz_fica_fora(self):
+        criar_colaborador('Heitor', admissao=self.hoje - timedelta(days=200))
+        self.assertFalse(self.P.objects.exists())
+
+    def test_retirado_pelo_rh_nao_volta_numa_edicao_e_inativar_sai(self):
+        c = self.aprendiz()
+        p = self.P.objects.get(colaborador=c)
+        self.client.post(f'/aprendizes/jovem-aprendiz/participantes/{p.id}/retirar/')
+        c.email = 'x@x.com'
+        c.save()
+        p.refresh_from_db()
+        self.assertFalse(p.ativo)
+        self.client.post(f'/aprendizes/jovem-aprendiz/participantes/{p.id}/reincluir/')
+        c.situacao = False
+        c.save()
+        p.refresh_from_db()
+        self.assertFalse(p.ativo)
+        c.situacao = True
+        c.save()                                  # reativado volta ao programa
+        p.refresh_from_db()
+        self.assertTrue(p.ativo)
+
+    def test_lista_mostra_o_que_falta(self):
+        c = self.aprendiz()
+        r = self.client.get('/aprendizes/jovem-aprendiz/participantes/')
+        self.assertEqual(r.status_code, 200)
+        j = r.data[0]
+        self.assertEqual((j['nome'], j['instrutor'], j['auto'], j['link_aberto']), ('Gabi Souza', None, None, None))
+        self.Av.objects.create(tipo='INSTRUTOR', colaborador=c, nome=c.nome, data=self.hoje, notas={})
+        self.client.post('/aprendizes/jovem-aprendiz/convites/', {'nome': 'GABI SOUZA', 'colaborador': c.id}, format='json')
+        j = self.client.get('/aprendizes/jovem-aprendiz/participantes/').data[0]
+        self.assertEqual(j['instrutor']['data'], self.hoje.isoformat())
+        self.assertIsNone(j['auto'])
+        self.assertIsNotNone(j['link_aberto'])
+        # Lista de escolha: quem está no programa vem primeiro e marcado.
+        criar_colaborador('Aaron')
+        jovens = self.client.get('/aprendizes/jovem-aprendiz/jovens/').data
+        self.assertEqual((jovens[0]['nome'], jovens[0]['no_programa']), ('Gabi Souza', True))
+
+    def test_incluir_a_mao_e_comando(self):
+        r = self.client.post('/aprendizes/jovem-aprendiz/participantes/', {'nome': 'FORA DO CADASTRO'}, format='json')
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(self.P.objects.get(pk=r.data['id']).origem, self.P.MANUAL)
+        c = criar_colaborador('Iara', admissao=self.hoje - timedelta(days=300))
+        Colaborador = type(c)
+        Colaborador.objects.filter(pk=c.pk).update(tipocontrato='Jovem Aprendiz')   # sem signal: estoque antigo
+        call_command('sincronizar_experiencia', '--aplicar', stdout=open('/dev/null', 'w'))
+        self.assertTrue(self.P.objects.filter(colaborador=c, ativo=True).exists())

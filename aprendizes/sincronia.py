@@ -21,9 +21,10 @@ import logging
 from datetime import date, timedelta
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
-from .models import DIAS_PRORROGACAO, Acompanhamento, Etapa
+from .models import DIAS_PRORROGACAO, Acompanhamento, AvaliacaoJovemAprendiz, ConviteAutoavaliacao, Etapa, ParticipanteJovemAprendiz
 from .regras import chave_nome, vencimentos
 
 logger = logging.getLogger(__name__)
@@ -129,9 +130,92 @@ def desfazer_desligado(colaborador) -> int:
     return n
 
 
+# ── Programa Jovem Aprendiz (07/12/2026) ─────────────────────────────────────
+# Mesma ideia: contrato "Jovem Aprendiz" entra sozinho no programa, em EVENTO (criado,
+# reativado, ou o contrato passou a ser de aprendiz) — retirado pelo RH não volta numa
+# edição comum. Inativado no cadastro sai do programa (ativo=False); reativado volta.
+
+def eh_aprendiz(colaborador) -> bool:
+    return 'APRENDIZ' in chave_nome(colaborador.tipocontrato or '')
+
+
+@transaction.atomic
+def garantir_participante(colaborador) -> tuple[ParticipanteJovemAprendiz | None, str]:
+    """(participante, 'criado' | 'ligado' | 'reativado' | 'existe' | 'fora')."""
+    if not (colaborador.situacao and eh_aprendiz(colaborador)):
+        return None, 'fora'
+    p = ParticipanteJovemAprendiz.objects.filter(colaborador=colaborador).order_by('-id').first()
+    if p:
+        if p.ativo:
+            return p, 'existe'
+        p.ativo = True
+        p.save(update_fields=['ativo', 'atualizado_em'])
+        return p, 'reativado'
+    dados = _dados(colaborador)
+    chave = chave_nome(colaborador.nome)
+    for solto in ParticipanteJovemAprendiz.objects.filter(colaborador=None):
+        if chave_nome(solto.nome) == chave:
+            solto.colaborador, solto.ativo = colaborador, True
+            solto.save(update_fields=['colaborador', 'ativo', 'atualizado_em'])
+            return solto, 'ligado'
+    p = ParticipanteJovemAprendiz.objects.create(colaborador=colaborador, nome=dados['nome'], setor=dados['setor'],
+                                                 data_inicio=dados['data_admissao'])
+    return p, 'criado'
+
+
+def sair_do_programa(colaborador) -> int:
+    return ParticipanteJovemAprendiz.objects.filter(colaborador=colaborador, ativo=True).update(ativo=False)
+
+
+def pendencias_participantes(apenas_ativos: bool = True) -> list[dict]:
+    """Cada jovem do programa com a última avaliação do instrutor, a última autoavaliação
+    e o link de autoavaliação em aberto (se houver)."""
+    qs = ParticipanteJovemAprendiz.objects.all()
+    if apenas_ativos:
+        qs = qs.filter(ativo=True)
+    participantes = list(qs)
+    ids = [p.colaborador_id for p in participantes if p.colaborador_id]
+    chaves = {chave_nome(p.nome) for p in participantes}
+
+    def chave_av(colab_id, nome):
+        return ('c', colab_id) if colab_id else ('n', chave_nome(nome))
+
+    ultima: dict[tuple, dict] = {}
+    avs = AvaliacaoJovemAprendiz.objects.filter(Q(colaborador_id__in=ids) | Q(colaborador=None)).order_by('data', 'id')
+    for a in avs:
+        if not a.colaborador_id and chave_nome(a.nome) not in chaves:
+            continue
+        for k in {chave_av(a.colaborador_id, a.nome), ('n', chave_nome(a.nome))}:
+            ultima.setdefault(k, {})[a.tipo] = {'id': a.id, 'data': a.data.isoformat()}
+    links: dict[tuple, dict] = {}
+    agora = timezone.now()
+    for c in ConviteAutoavaliacao.objects.filter(respondido_em=None, cancelado=False, expira_em__gt=agora).order_by('criado_em'):
+        for k in {chave_av(c.colaborador_id, c.nome), ('n', chave_nome(c.nome))}:
+            links[k] = {'id': c.id, 'expira_em': c.expira_em.isoformat()}
+
+    saida = []
+    for p in participantes:
+        ks = [chave_av(p.colaborador_id, p.nome), ('n', chave_nome(p.nome))]
+        av = next((ultima[k] for k in ks if k in ultima), {})
+        link = next((links[k] for k in ks if k in links), None)
+        saida.append({
+            'id': p.id, 'colaborador': p.colaborador_id, 'nome': p.nome, 'setor': p.setor,
+            'data_inicio': p.data_inicio.isoformat() if p.data_inicio else None,
+            'ativo': p.ativo, 'origem': p.origem,
+            'instrutor': av.get(AvaliacaoJovemAprendiz.INSTRUTOR),
+            'auto': av.get(AvaliacaoJovemAprendiz.AUTO),
+            'link_aberto': link,
+        })
+    return saida
+
+
 def ao_salvar_colaborador(colaborador, antes: dict | None) -> None:
-    """Chamado pelo post_save do Colaborador. ``antes`` = {situacao, data_admissao} gravados
-    (None = colaborador novo). Erro aqui não pode impedir o cadastro de salvar."""
+    """Chamado pelo post_save do Colaborador. ``antes`` = {situacao, data_admissao, tipocontrato}
+    gravados (None = colaborador novo). Erro aqui não pode impedir o cadastro de salvar."""
+    try:
+        _jovem_aprendiz(colaborador, antes)
+    except Exception:
+        logger.exception('aprendizes: falha ao sincronizar o colaborador %s com o Programa Jovem Aprendiz', colaborador.pk)
     try:
         ativo = bool(colaborador.situacao)
         era_ativo = bool(antes and antes.get('situacao'))
@@ -146,6 +230,19 @@ def ao_salvar_colaborador(colaborador, antes: dict | None) -> None:
             garantir_acompanhamento(colaborador)
     except Exception:
         logger.exception('aprendizes: falha ao sincronizar o colaborador %s com o acompanhamento', colaborador.pk)
+
+
+def _jovem_aprendiz(colaborador, antes: dict | None) -> None:
+    ativo = bool(colaborador.situacao)
+    era_ativo = bool(antes and antes.get('situacao'))
+    if antes and era_ativo and not ativo:
+        sair_do_programa(colaborador)
+        return
+    if not ativo or not eh_aprendiz(colaborador):
+        return
+    era_aprendiz = bool(antes) and 'APRENDIZ' in chave_nome(antes.get('tipocontrato') or '')
+    if antes is None or not era_ativo or not era_aprendiz:
+        garantir_participante(colaborador)
 
 
 def resumo_por_colaborador() -> dict[int, dict]:

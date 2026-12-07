@@ -158,6 +158,35 @@ class AvaliacaoJovemAprendiz(models.Model):
         return f'{self.get_tipo_display()} — {self.nome} ({self.data:%d/%m/%Y})'
 
 
+class ParticipanteJovemAprendiz(models.Model):
+    """
+    Jovem no Programa Jovem Aprendiz (07/12/2026). Colaborador cadastrado com contrato
+    "Jovem Aprendiz" entra sozinho (ver ``sincronia.py``); a tela mostra o que falta
+    de cada um — avaliação do instrutor e autoavaliação. ``ativo`` False = saiu do
+    programa (inativado no cadastro ou retirado pelo RH); o histórico de avaliações fica.
+    """
+    AUTOMATICO, MANUAL = 'AUTOMATICO', 'MANUAL'
+    ORIGENS = [(AUTOMATICO, 'Pelo cadastro de colaboradores'), (MANUAL, 'Incluído pelo RH')]
+
+    colaborador = models.ForeignKey(Colaborador, null=True, blank=True, on_delete=models.SET_NULL,
+                                    related_name='participacoes_jovem_aprendiz')
+    nome = models.CharField(max_length=150)
+    setor = models.CharField(max_length=150, blank=True, default='')
+    data_inicio = models.DateField(null=True, blank=True)
+    ativo = models.BooleanField(default=True)
+    origem = models.CharField(max_length=10, choices=ORIGENS, default=AUTOMATICO)
+    criado_em = models.DateTimeField(auto_now_add=True)
+    atualizado_em = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['nome']
+        verbose_name = 'Participante do Programa Jovem Aprendiz'
+        verbose_name_plural = 'Participantes do Programa Jovem Aprendiz'
+
+    def __str__(self):
+        return self.nome
+
+
 def _token_convite() -> str:
     return secrets.token_urlsafe(18)
 

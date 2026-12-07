@@ -5,14 +5,15 @@
 
 Colaborador ativo, admitido há menos de 90 dias, contrato com experiência e sem
 acompanhamento: cria (ou liga ao acompanhamento solto de mesmo nome). Inativo com
-experiência em andamento: marca as etapas pendentes como "Desligado".
+experiência em andamento: marca as etapas pendentes como "Desligado". Colaborador ativo
+com contrato Jovem Aprendiz fora do programa: inclui no Programa Jovem Aprendiz.
 """
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
 from avaliacoes.management.models import Colaborador
 from aprendizes.models import Acompanhamento
-from aprendizes.sincronia import garantir_acompanhamento, marcar_desligado
+from aprendizes.sincronia import garantir_acompanhamento, garantir_participante, marcar_desligado
 
 
 class Command(BaseCommand):
@@ -22,12 +23,17 @@ class Command(BaseCommand):
         parser.add_argument('--aplicar', action='store_true', help='Grava (sem isto só lista).')
 
     def handle(self, *args, **op):
-        contagem = {'criado': [], 'ligado': [], 'desligado': []}
+        contagem = {'criado': [], 'ligado': [], 'desligado': [], 'jovem': []}
         with transaction.atomic():
             for c in Colaborador.objects.filter(situacao=True).select_related('setor', 'cargo'):
                 a, como = garantir_acompanhamento(c)
                 if como in contagem:
                     contagem[como].append(f'[{c.id}] {c.nome} — admissão {a.data_admissao:%d/%m/%Y}')
+            # Programa Jovem Aprendiz: contrato de aprendiz ativo e fora do programa.
+            for c in Colaborador.objects.filter(situacao=True, tipocontrato__icontains='aprendiz').select_related('setor', 'cargo'):
+                p, como = garantir_participante(c)
+                if como in ('criado', 'ligado', 'reativado'):
+                    contagem['jovem'].append(f'[{c.id}] {c.nome} ({como})')
             inativos = Colaborador.objects.filter(
                 situacao=False, acompanhamentos_experiencia__situacao__in=[Acompanhamento.EM_ANDAMENTO, Acompanhamento.AFASTADO],
             ).distinct()
@@ -35,7 +41,8 @@ class Command(BaseCommand):
                 if marcar_desligado(c):
                     contagem['desligado'].append(f'[{c.id}] {c.nome}')
             for titulo, chave in (('Acompanhamentos criados', 'criado'), ('Ligados a acompanhamento existente', 'ligado'),
-                                  ('Marcados como desligados', 'desligado')):
+                                  ('Marcados como desligados', 'desligado'),
+                                  ('Incluídos no Programa Jovem Aprendiz', 'jovem')):
                 self.stdout.write(f'\n{titulo} ({len(contagem[chave])}):')
                 for linha in contagem[chave]:
                     self.stdout.write(f'  {linha}')

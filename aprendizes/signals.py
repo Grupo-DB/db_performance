@@ -12,7 +12,7 @@ def guardar_estado_anterior(sender, instance, raw=False, **kwargs):
     if raw or not instance.pk:
         instance._experiencia_antes = None
         return
-    antes = Colaborador.objects.filter(pk=instance.pk).values('situacao', 'data_admissao').first()
+    antes = Colaborador.objects.filter(pk=instance.pk).values('situacao', 'data_admissao', 'tipocontrato').first()
     instance._experiencia_antes = antes
 
 
