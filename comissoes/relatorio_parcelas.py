@@ -92,6 +92,53 @@ def _rec_valido(rec: str) -> str:
             WHERE IDV.INFNFCOD = NF.NFCOD))"""
 
 
+# ── Representante da comissão (07/12/2026) ──────────────────────────────────
+# Master (Ildomar 34, Everton 82, Dagoberto 1 — quem é REPREPREF de alguém) não
+# aparece como representante. Nota que saiu com master mas cujo cliente tem um
+# representante próprio no cadastro (CLIREP) = erro de lançamento: vale o do cliente,
+# e a nota entra na lista "corrigir no SGA". Nota com master e cliente do próprio
+# master (ou sem representante) = venda direta: grupo à parte, fora da comissão.
+VENDA_DIRETA = 'VENDA DIRETA (MASTER)'
+
+_SQL_REP_COLUNAS = """
+        RN.REPNOME                           AS REP_NOTA,
+        MN.REPNOME                           AS MASTER_NOTA,
+        RC.REPNOME                           AS REP_CLIENTE,
+        MC.REPNOME                           AS MASTER_CLIENTE,
+        CASE WHEN EXISTS (SELECT 1 FROM REPRESENTANTE XM WHERE XM.REPREPREF = NF.NFREP)
+             THEN 1 ELSE 0 END               AS NOTA_MASTER,
+        CASE WHEN EXISTS (SELECT 1 FROM REPRESENTANTE XC WHERE XC.REPREPREF = CLI.CLIREP)
+             THEN 1 ELSE 0 END               AS CLIENTE_MASTER,"""
+
+_SQL_REP_JOINS = """
+    LEFT JOIN REPRESENTANTE RN ON RN.REPCOD = NF.NFREP
+    LEFT JOIN REPRESENTANTE MN ON MN.REPCOD = RN.REPREPREF
+    LEFT JOIN REPRESENTANTE RC ON RC.REPCOD = CLI.CLIREP
+    LEFT JOIN REPRESENTANTE MC ON MC.REPCOD = RC.REPREPREF"""
+
+
+def aplicar_representante(df: pd.DataFrame) -> pd.DataFrame:
+    """REPRESENTANTE/MASTER da comissão + REP_CORRIGIDO (nota a corrigir no SGA) e
+    VENDA_DIRETA (master atendendo cliente próprio). Ver o comentário acima."""
+    df = df.copy()
+    rep_nota = _nome_rep(df['REP_NOTA'])
+    rep_cli = df['REP_CLIENTE'].fillna('').str.strip().str.upper()
+    nota_master = df['NOTA_MASTER'].fillna(0).astype(int) == 1
+    cli_master = df['CLIENTE_MASTER'].fillna(0).astype(int) == 1
+    corrigir = nota_master & (rep_cli != '') & ~cli_master
+    direta = nota_master & ~corrigir
+    df['REP_ORIGINAL'] = rep_nota
+    df['REP_CORRIGIDO'] = corrigir
+    df['VENDA_DIRETA'] = direta
+    df['REPRESENTANTE'] = rep_nota.where(~corrigir, rep_cli).where(~direta, VENDA_DIRETA)
+    if 'MASTER_NOTA' in df:
+        master_nota = df['MASTER_NOTA'].fillna('').str.strip().str.upper()
+        master_cli = df['MASTER_CLIENTE'].fillna('').str.strip().str.upper()
+        # Na venda direta, a coluna Master mostra QUAL master vendeu.
+        df['MASTER'] = master_nota.where(~corrigir, master_cli).where(~direta, rep_nota)
+    return df
+
+
 def _sql(data_inicio: str, data_fim: str, base: str = 'recebimento') -> str:
     grupos = ','.join(str(g) for g in GRUPOS_ALMOX_AGRO)
     if base == 'emissao':
@@ -111,9 +158,7 @@ def _sql(data_inicio: str, data_fim: str, base: str = 'recebimento') -> str:
         if base == 'ambos':
             filtro_periodo = f"({filtro_periodo} OR CAST(NF.NFDATA AS DATE) BETWEEN '{data_inicio}' AND '{data_fim}')"
     return f"""
-    SELECT
-        R.REPNOME                            AS REPRESENTANTE,
-        M.REPNOME                            AS MASTER,
+    SELECT{_SQL_REP_COLUNAS}
         CLI.CLICOD                           AS CLIENTE_CODIGO,
         CLI.CLINOME                          AS CLIENTE_NOME,
         NF.NFNUM                             AS NOTA_FISCAL,
@@ -186,8 +231,7 @@ def _sql(data_inicio: str, data_fim: str, base: str = 'recebimento') -> str:
     JOIN ESTOQUE ESTQ         ON ESTQCOD = INFESTQ
     JOIN NATUREZAOPERACAO     ON NOPCOD = INFNOP
     JOIN GRUPOALMOXARIFADO    ON GALMCOD = ESTQGALM
-    LEFT JOIN REPRESENTANTE R ON R.REPCOD = NF.NFREP
-    LEFT JOIN REPRESENTANTE M ON M.REPCOD = R.REPREPREF
+    {_SQL_REP_JOINS}
     JOIN DUPLICATA D          ON D.DUPNFCOD = NF.NFCOD
     JOIN CONTARECEBER CR      ON CR.CRNUM = D.DUPNUM
     WHERE NF.NFSIT = 1
@@ -292,8 +336,7 @@ def _sql_devolucoes_periodo(data_inicio: str, data_fim: str, base: str = 'recebi
     # Ambos: devolução do período OU de nota emitida no período.
     extra = f"OR CAST(NF.NFDATA AS DATE) BETWEEN '{data_inicio}' AND '{data_fim}'" if base == 'ambos' else ''
     return f"""
-    SELECT
-        R.REPNOME                            AS REPRESENTANTE,
+    SELECT{_SQL_REP_COLUNAS}
         CLI.CLICOD                           AS CLIENTE_CODIGO,
         CLI.CLINOME                          AS CLIENTE_NOME,
         NF.NFNUM                             AS NOTA_FISCAL,
@@ -315,7 +358,7 @@ def _sql_devolucoes_periodo(data_inicio: str, data_fim: str, base: str = 'recebi
     JOIN NOTAFISCAL NF         ON NF.NFCOD = INF.INFNFCOD
     JOIN CLIENTE CLI           ON CLI.CLICOD = NF.NFCLI
     JOIN ESTOQUE ESTQ          ON ESTQCOD = INF.INFESTQ
-    LEFT JOIN REPRESENTANTE R  ON R.REPCOD = NF.NFREP
+    {_SQL_REP_JOINS}
     WHERE NF.NFSIT = 1
       AND ESTQGALM IN ({grupos})
       AND (CAST({campo} AS DATE) BETWEEN '{data_inicio}' AND '{data_fim}'
@@ -326,17 +369,17 @@ def _sql_devolucoes_periodo(data_inicio: str, data_fim: str, base: str = 'recebi
 def _sql_canceladas(data_inicio: str, data_fim: str) -> str:
     grupos = ','.join(str(g) for g in GRUPOS_ALMOX_AGRO)
     return f"""
-    SELECT R.REPNOME AS REPRESENTANTE, CLI.CLICOD AS CLIENTE_CODIGO, CLI.CLINOME AS CLIENTE_NOME,
-           NF.NFNUM AS NOTA_FISCAL, CAST(NF.NFDATA AS DATE) AS DATA_EMISSAO, SUM(INF.INFTOTAL) AS VALOR
+    SELECT {_SQL_REP_COLUNAS}
+           CLI.CLICOD AS CLIENTE_CODIGO, CLI.CLINOME AS CLIENTE_NOME,
+           NF.NFNUM AS NOTA_FISCAL, CAST(NF.NFDATA AS DATE) AS DATA_EMISSAO, INF.INFTOTAL AS VALOR
     FROM NOTAFISCAL NF
     JOIN CLIENTE CLI          ON CLI.CLICOD = NF.NFCLI
     JOIN ITEMNOTAFISCAL INF   ON INF.INFNFCOD = NF.NFCOD
     JOIN ESTOQUE ESTQ         ON ESTQCOD = INF.INFESTQ
-    LEFT JOIN REPRESENTANTE R ON R.REPCOD = NF.NFREP
+    {_SQL_REP_JOINS}
     WHERE NF.NFSIT = 2
       AND ESTQGALM IN ({grupos})
       AND CAST(NF.NFDATA AS DATE) BETWEEN '{data_inicio}' AND '{data_fim}'
-    GROUP BY R.REPNOME, CLI.CLICOD, CLI.CLINOME, NF.NFNUM, CAST(NF.NFDATA AS DATE)
     """
 
 
@@ -458,12 +501,10 @@ def relatorio_vendas_parcelas(request):
     if not len(df) and not len(df_dev_periodo) and not len(df_canc):
         return Response({
             'dataInicio': data_inicio, 'dataFim': data_fim, 'base': base,
-            'representantes': [], 'taxa': taxa, 'totais': _totais_vazios(),
+            'representantes': [], 'taxa': taxa, 'corrigir_sga': [], 'totais': _totais_vazios(),
         })
 
-    df['REPRESENTANTE'] = df['REPRESENTANTE'].fillna('').str.strip().str.upper()
-    df['MASTER'] = df['MASTER'].fillna('').str.strip().str.upper()
-    df.loc[df['REPRESENTANTE'] == '', 'REPRESENTANTE'] = '(SEM REPRESENTANTE)'
+    df = aplicar_representante(df)
     df['CLIENTE_NOME'] = df['CLIENTE_NOME'].fillna('').str.strip()
     df['DESCRICAO'] = df['DESCRICAO'].fillna('').str.strip()
 
@@ -517,13 +558,16 @@ def relatorio_vendas_parcelas(request):
 
     # Estorno: devolução do período sobre parcela que já tinha sido paga antes dela.
     if len(df_dev_periodo):
-        df_dev_periodo['REPRESENTANTE'] = _nome_rep(df_dev_periodo['REPRESENTANTE'])
+        df_dev_periodo = aplicar_representante(df_dev_periodo)
         parcelas = df_dev_periodo['PARCELAS'].fillna(1).replace(0, 1)
         df_dev_periodo['BASE_ESTORNO'] = (
             df_dev_periodo['VALOR_DEVOLVIDO'] * df_dev_periodo['PARCELAS_PAGAS_ANTES'].fillna(0) / parcelas
         ).round(2)
     if len(df_canc):
-        df_canc['REPRESENTANTE'] = _nome_rep(df_canc['REPRESENTANTE'])
+        # Uma linha por item na consulta (para o representante sair igual ao das vendas); aqui, por nota.
+        df_canc = (aplicar_representante(df_canc)
+                   .groupby(['REPRESENTANTE', 'CLIENTE_CODIGO', 'CLIENTE_NOME', 'NOTA_FISCAL', 'DATA_EMISSAO'], as_index=False)
+                   .agg(VALOR=('VALOR', 'sum')))
 
     if filtro_rep:
         df = df[df['REPRESENTANTE'] == filtro_rep]
@@ -557,6 +601,7 @@ def relatorio_vendas_parcelas(request):
 
     representantes = []
     for nome_rep in sorted(nomes):
+        direta = nome_rep == VENDA_DIRETA
         df_rep = df[df['REPRESENTANTE'] == nome_rep] if len(df) else vazio
         masters = sorted({m for m in df_rep['MASTER'] if m})
         clientes = []
@@ -577,6 +622,8 @@ def relatorio_vendas_parcelas(request):
                     'devolvido': float(r['DEVOLVIDO_PARCELA']),
                     'vencimento': _data_br(r['VENCIMENTO']),
                     'titulo': int(r['TITULO']),
+                    # Nota lançada no SGA com o master no lugar deste representante (corrigir lá).
+                    'rep_sga': r['REP_ORIGINAL'] if r['REP_CORRIGIDO'] else None,
                 }
                 if r['RECEBIDA']:
                     linha = dict(base_linha, valor=float(r['VALOR_REC']), quantidade=float(r['QUANT_REC']),
@@ -607,7 +654,8 @@ def relatorio_vendas_parcelas(request):
         ab = df_rep[df_rep['EM_ABERTO']]
         total_recebido = round(float(rec['VALOR_REC'].sum()), 2)
 
-        comissao_recebido = round(total_recebido * taxa / 100.0, 2)
+        # Venda direta do master: só para conferência, sem comissão.
+        comissao_recebido = 0.0 if direta else round(total_recebido * taxa / 100.0, 2)
 
         devolucoes = []
         dev_rep = df_dev_periodo[df_dev_periodo['REPRESENTANTE'] == nome_rep] if len(df_dev_periodo) else []
@@ -624,7 +672,7 @@ def relatorio_vendas_parcelas(request):
                 'parcelas_pagas_antes': int(d['PARCELAS_PAGAS_ANTES'] or 0),
                 'parcelas': int(d['PARCELAS'] or 0),
                 'base_estorno': float(d['BASE_ESTORNO']),
-                'estorno': round(float(d['BASE_ESTORNO']) * taxa / 100.0, 2),
+                'estorno': 0.0 if direta else round(float(d['BASE_ESTORNO']) * taxa / 100.0, 2),
             })
         estorno = round(sum(x['estorno'] for x in devolucoes), 2)
 
@@ -641,6 +689,8 @@ def relatorio_vendas_parcelas(request):
         representantes.append({
             'representante': nome_rep,
             'master': ' / '.join(masters),
+            'venda_direta': direta,
+            'notas_corrigidas': int(df_rep[df_rep['REP_CORRIGIDO']]['NOTA_FISCAL'].nunique()) if len(df_rep) else 0,
             'clientes': clientes,
             'taxa': taxa,
             # Líquida: sobre o recebido, menos o estorno das devoluções do período.
@@ -666,7 +716,18 @@ def relatorio_vendas_parcelas(request):
             'qtd_parcelas_abertas': int(len(ab)),
         })
 
-    representantes.sort(key=lambda r: r['total_recebido'], reverse=True)
+    # Venda direta por último e fora dos totais (07/12/2026).
+    representantes.sort(key=lambda r: (r['venda_direta'], -r['total_recebido']))
+    comissionaveis = [r for r in representantes if not r['venda_direta']]
+    direta = next((r for r in representantes if r['venda_direta']), None)
+    df_com = df[~df['VENDA_DIRETA']] if len(df) else df
+    corrigir = []
+    if len(df):
+        notas = df[df['REP_CORRIGIDO']].drop_duplicates('NOTA_FISCAL').sort_values(['REP_ORIGINAL', 'DATA_EMISSAO', 'NOTA_FISCAL'])
+        corrigir = [{'nota_fiscal': int(r['NOTA_FISCAL']), 'data_emissao': _data_br(r['DATA_EMISSAO']),
+                     'cliente_codigo': int(r['CLIENTE_CODIGO']) if pd.notna(r['CLIENTE_CODIGO']) else None,
+                     'cliente': r['CLIENTE_NOME'], 'rep_sga': r['REP_ORIGINAL'], 'representante': r['REPRESENTANTE']}
+                    for _, r in notas.iterrows()]
 
     return Response({
         'dataInicio': data_inicio,
@@ -675,22 +736,30 @@ def relatorio_vendas_parcelas(request):
         'situacao': situacao,
         'representantes': representantes,
         'taxa': taxa,
+        # Notas com master no SGA em que o cliente tem representante: corrigir lá.
+        'corrigir_sga': corrigir,
         'totais': {
-            'comissao': round(sum(r['comissao'] for r in representantes), 2),
-            'estorno_devolucao': round(sum(r['estorno_devolucao'] for r in representantes), 2),
-            'devolvido': round(sum(r['total_devolvido'] for r in representantes), 2),
-            'devolucoes': sum(len(r['devolucoes']) for r in representantes),
-            'cancelado': round(sum(r['total_cancelado'] for r in representantes), 2),
-            'canceladas': sum(len(r['canceladas']) for r in representantes),
-            'recebido': round(sum(r['total_recebido'] for r in representantes), 2),
-            **{k: round(sum(r[k] for r in representantes), 2) for k in _CHAVES_FORMA},
-            'aberto': round(sum(r['total_aberto'] for r in representantes), 2),
-            'vencido': round(sum(r['total_vencido'] for r in representantes), 2),
-            'representantes': len(representantes),
-            'clientes': int(df['CLIENTE_CODIGO'].nunique()) if len(df) else 0,
-            'notas': int(df['NOTA_FISCAL'].nunique()) if len(df) else 0,
-            'parcelas_recebidas': int(df['RECEBIDA'].sum()) if len(df) else 0,
-            'parcelas_abertas': int(df['EM_ABERTO'].sum()) if len(df) else 0,
+            'venda_direta': {
+                'recebido': direta['total_recebido'] if direta else 0.0,
+                'aberto': direta['total_aberto'] if direta else 0.0,
+                'notas': direta['qtd_notas'] if direta else 0,
+            },
+            'notas_corrigidas': len(corrigir),
+            'comissao': round(sum(r['comissao'] for r in comissionaveis), 2),
+            'estorno_devolucao': round(sum(r['estorno_devolucao'] for r in comissionaveis), 2),
+            'devolvido': round(sum(r['total_devolvido'] for r in comissionaveis), 2),
+            'devolucoes': sum(len(r['devolucoes']) for r in comissionaveis),
+            'cancelado': round(sum(r['total_cancelado'] for r in comissionaveis), 2),
+            'canceladas': sum(len(r['canceladas']) for r in comissionaveis),
+            'recebido': round(sum(r['total_recebido'] for r in comissionaveis), 2),
+            **{k: round(sum(r[k] for r in comissionaveis), 2) for k in _CHAVES_FORMA},
+            'aberto': round(sum(r['total_aberto'] for r in comissionaveis), 2),
+            'vencido': round(sum(r['total_vencido'] for r in comissionaveis), 2),
+            'representantes': len(comissionaveis),
+            'clientes': int(df_com['CLIENTE_CODIGO'].nunique()) if len(df_com) else 0,
+            'notas': int(df_com['NOTA_FISCAL'].nunique()) if len(df_com) else 0,
+            'parcelas_recebidas': int(df_com['RECEBIDA'].sum()) if len(df_com) else 0,
+            'parcelas_abertas': int(df_com['EM_ABERTO'].sum()) if len(df_com) else 0,
         },
     })
 
@@ -710,4 +779,5 @@ def _totais_vazios():
         'comissao': 0.0, 'recebido': 0.0, 'aberto': 0.0, 'vencido': 0.0, 'representantes': 0,
         'estorno_devolucao': 0.0, 'devolvido': 0.0, 'devolucoes': 0, 'cancelado': 0.0, 'canceladas': 0,
         'clientes': 0, 'notas': 0, 'parcelas_recebidas': 0, 'parcelas_abertas': 0,
+        'venda_direta': {'recebido': 0.0, 'aberto': 0.0, 'notas': 0}, 'notas_corrigidas': 0,
     }

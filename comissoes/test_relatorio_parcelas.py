@@ -122,3 +122,26 @@ class PesoDaParcelaTests(SimpleTestCase):
         peso = self._peso(TOTAL_TITULO=356000.0, SOMA_TITULOS_NOTA=356000.0, TOTAL_NF_GERAL=400500.0,
                           QTD_TITULOS_NOTA=1, PARTOT=1)
         self.assertAlmostEqual(peso, 1.0)
+
+
+class RepresentanteDaComissaoTests(SimpleTestCase):
+    """Master não aparece como representante (07/12/2026)."""
+
+    def test_troca_master_pelo_rep_do_cliente_e_venda_direta(self):
+        from comissoes.relatorio_parcelas import VENDA_DIRETA, aplicar_representante
+        df = pd.DataFrame([
+            # nota com rep normal: fica
+            {'REP_NOTA': 'Mateus', 'MASTER_NOTA': 'Ildomar', 'REP_CLIENTE': 'Mateus', 'MASTER_CLIENTE': 'Ildomar', 'NOTA_MASTER': 0, 'CLIENTE_MASTER': 0},
+            # master na nota, cliente tem rep: troca (corrigir no SGA)
+            {'REP_NOTA': 'Everton', 'MASTER_NOTA': None, 'REP_CLIENTE': 'Joao Zink', 'MASTER_CLIENTE': 'Everton', 'NOTA_MASTER': 1, 'CLIENTE_MASTER': 0},
+            # master na nota e cliente do próprio master: venda direta
+            {'REP_NOTA': 'Everton', 'MASTER_NOTA': None, 'REP_CLIENTE': 'Everton', 'MASTER_CLIENTE': None, 'NOTA_MASTER': 1, 'CLIENTE_MASTER': 1},
+            # master na nota e cliente sem rep: venda direta
+            {'REP_NOTA': 'Ildomar', 'MASTER_NOTA': None, 'REP_CLIENTE': None, 'MASTER_CLIENTE': None, 'NOTA_MASTER': 1, 'CLIENTE_MASTER': 0},
+        ])
+        r = aplicar_representante(df)
+        self.assertEqual(list(r.REPRESENTANTE), ['MATEUS', 'JOAO ZINK', VENDA_DIRETA, VENDA_DIRETA])
+        self.assertEqual(list(r.MASTER), ['ILDOMAR', 'EVERTON', 'EVERTON', 'ILDOMAR'])
+        self.assertEqual(list(r.REP_CORRIGIDO), [False, True, False, False])
+        self.assertEqual(list(r.VENDA_DIRETA), [False, False, True, True])
+        self.assertEqual(r.REP_ORIGINAL[1], 'EVERTON')
