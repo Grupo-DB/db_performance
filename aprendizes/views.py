@@ -74,6 +74,12 @@ class AcompanhamentoViewSet(viewsets.ModelViewSet):
             })
         return Response(lista)
 
+    @action(detail=False, methods=['get'])
+    def por_colaborador(self, request):
+        """Resumo do acompanhamento de cada colaborador ligado (tela Colaboradores)."""
+        from .sincronia import resumo_por_colaborador
+        return Response({str(k): v for k, v in resumo_por_colaborador().items()})
+
     @action(detail=False, methods=['post'])
     def importar(self, request):
         """
