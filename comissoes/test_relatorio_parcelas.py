@@ -147,3 +147,18 @@ class RepresentanteDaComissaoTests(SimpleTestCase):
         self.assertEqual(list(r.REP_CORRIGIDO), [False, True, False, False, False])
         self.assertEqual(list(r.VENDA_DIRETA), [False, False, True, True, True])
         self.assertEqual(r.REP_ORIGINAL[1], 'EVERTON')
+
+
+class RepresentantesUnificadosTests(SimpleTestCase):
+    def test_juliano_101_e_102_numa_linha_com_master(self):
+        from comissoes.relatorio_parcelas import aplicar_representante
+        df = pd.DataFrame([
+            {'REP_NOTA': 'PUMA REPRESENTACOES AGROPECUARIAS LTDA', 'MASTER_NOTA': 'EVERTON MARQUES DORNELES', 'REP_CLIENTE': None, 'MASTER_CLIENTE': None, 'NOTA_MASTER': 0, 'CLIENTE_MASTER': 0},
+            {'REP_NOTA': 'Juliano Martins Soares', 'MASTER_NOTA': None, 'REP_CLIENTE': None, 'MASTER_CLIENTE': None, 'NOTA_MASTER': 0, 'CLIENTE_MASTER': 0},
+            # nota com master e cliente do 102 (sem master no SGA): troca, porque o grupo tem master
+            {'REP_NOTA': 'Everton', 'MASTER_NOTA': None, 'REP_CLIENTE': 'JULIANO MARTINS SOARES', 'MASTER_CLIENTE': None, 'NOTA_MASTER': 1, 'CLIENTE_MASTER': 0},
+        ])
+        r = aplicar_representante(df)
+        self.assertEqual(set(r.REPRESENTANTE), {'JULIANO MARTINS SOARES (PUMA)'})
+        self.assertEqual(set(r.MASTER), {'EVERTON MARQUES DORNELES'})
+        self.assertEqual(list(r.REP_CORRIGIDO), [False, False, True])

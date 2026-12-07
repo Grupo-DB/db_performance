@@ -122,12 +122,32 @@ _SQL_REP_JOINS = """
     LEFT JOIN REPRESENTANTE MC ON MC.REPCOD = RC.REPREPREF"""
 
 
+# Cadastros do SGA que são o MESMO representante na comissão: somados numa linha só.
+# Juliano: a planilha paga como 101 (PUMA, ligada ao Everton) e como 102 (a pessoa, sem
+# master no SGA); as notas estão no 102. Decisão do usuário em 07/12/2026: somar os dois.
+# O master do grupo vale para todos os cadastros dele (senão nota com master de cliente
+# do 102 cairia em venda direta pela regra acima).
+REP_UNIFICADOS = {
+    'PUMA REPRESENTACOES AGROPECUARIAS LTDA': 'JULIANO MARTINS SOARES (PUMA)',
+    'JULIANO MARTINS SOARES': 'JULIANO MARTINS SOARES (PUMA)',
+}
+MASTER_UNIFICADO = {'JULIANO MARTINS SOARES (PUMA)': 'EVERTON MARQUES DORNELES'}
+
+
+def _unificar(nomes: pd.Series) -> pd.Series:
+    return nomes.map(lambda n: REP_UNIFICADOS.get(n, n))
+
+
 def aplicar_representante(df: pd.DataFrame) -> pd.DataFrame:
     """REPRESENTANTE/MASTER da comissão + REP_CORRIGIDO (nota a corrigir no SGA) e
     VENDA_DIRETA (master atendendo cliente próprio). Ver o comentário acima."""
     df = df.copy()
-    rep_nota = _nome_rep(df['REP_NOTA'])
-    rep_cli = df['REP_CLIENTE'].fillna('').str.strip().str.upper()
+    rep_nota = _unificar(_nome_rep(df['REP_NOTA']))
+    rep_cli = _unificar(df['REP_CLIENTE'].fillna('').str.strip().str.upper())
+    if 'MASTER_NOTA' in df:
+        df['MASTER_NOTA'] = df['MASTER_NOTA'].where(~rep_nota.isin(MASTER_UNIFICADO), rep_nota.map(MASTER_UNIFICADO))
+    if 'MASTER_CLIENTE' in df:
+        df['MASTER_CLIENTE'] = df['MASTER_CLIENTE'].where(~rep_cli.isin(MASTER_UNIFICADO), rep_cli.map(MASTER_UNIFICADO))
     nota_master = df['NOTA_MASTER'].fillna(0).astype(int) == 1
     cli_master = df['CLIENTE_MASTER'].fillna(0).astype(int) == 1
     master_do_cli = df['MASTER_CLIENTE'].fillna('').str.strip() != '' if 'MASTER_CLIENTE' in df else rep_cli != ''
