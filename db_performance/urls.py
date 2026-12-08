@@ -58,6 +58,7 @@ urlpatterns = [
     path('expedicaoFilial/', include('expedicaoFilial.urls')),
     path('manutencaoOS/', include('manutencaoOS.urls')),
     path('bi/producao/', include('biProducao.urls')),
+    path('bi/dre/', include('biDre.urls')),
     path('bi/', include('biComercial.urls')),
     path('sipat/', include('sipat.urls')),
     path('comercialAgro/', include('comercialAgro.urls')),
