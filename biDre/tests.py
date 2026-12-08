@@ -83,3 +83,50 @@ class AcessoTests(TestCase):
             c = APIClient()
             c.force_authenticate(u)
             self.assertEqual(c.get('/bi/dre/').status_code, esperado, grupo)
+
+
+class DemonstracaoContabilTests(TestCase):
+    """DRE contábil (fase 2): grade, subtotais acumulados, Ebitda ÷ receita líquida e o mês aberto."""
+
+    def _lanc(self):
+        linhas = []
+        for mes, n1, n2, conta, v in (
+            (202610, 'Receita Bruta', 'Revenda', '310102', 1000.0), (202610, 'Deduções de Vendas', '(-) Impostos', '310901', -100.0),
+            (202610, 'Custos', '(-) Custo de Produtos Vendidos', '320101', -600.0),
+            (202610, 'Despesas Operacionais', '(-) Despesas Administrativas', '3401', -200.0),
+            (202610, 'Ajustes Períodos Anteriores', 'Ajustes Períodos Anteriores', '37', 10.0),
+            (202611, 'Receita Bruta', 'Revenda', '310102', 500.0),
+        ):
+            linhas.append({'MESANO': mes, 'NFEMP': 1, 'NFFIL': 0, 'EMPRESA': 'DB', 'FILIAL': 'MATRIZ', 'CONTA': conta,
+                           'CONTA_NOME': conta, 'NIVEL1': n1, 'NIVEL2': n2, 'VALOR': -v})  # sinal do SQL: débito +
+        return pd.DataFrame(linhas)
+
+    def _rodar(self, de, ate):
+        from . import contabil
+        dep = pd.DataFrame([{'MESANO': 202610, 'NFEMP': 1, 'NFFIL': 0, 'VALOR': -50.0}])
+        ler = lambda nome, *_: self._lanc() if nome == 'lancamentos' else dep
+        with mock.patch('biDre.contabil._ler', side_effect=ler), \
+                mock.patch('biDre.dre.meses_encerrados', return_value={202610}), \
+                mock.patch('biDre.contabil._custo_estimado', return_value=-300.0):
+            r = contabil.demonstracao(de, ate, [])
+        return {l['nome']: l for l in r['linhas']}
+
+    def test_mes_encerrado(self):
+        l = self._rodar('2026-10', '2026-10')
+        self.assertEqual(l['Receita Líquida']['total'], 900)
+        self.assertEqual(l['Lucro Bruto']['total'], 300)
+        self.assertEqual(l['Lucro Operacional']['total'], 100)
+        self.assertEqual(l['Lucro Antes do IRPJ/CSLL']['total'], 110)  # acumula os Ajustes, como o BI
+        self.assertEqual(l['(+) Depreciação']['total'], 50)
+        self.assertEqual(l['(=) Ebitda']['total'], 150)
+        self.assertEqual(l['(%) Ebitda']['total'], round(150 / 900 * 100, 2))
+        self.assertEqual(l['Custos']['filhos'][0]['contas'][0]['conta'], '320101')
+
+    def test_mes_aberto(self):
+        l = self._rodar('2026-11', '2026-11')
+        self.assertEqual(l['Receita Bruta']['total'], 500)
+        self.assertEqual(l['Custos']['total'], -300)                 # estimativa da fase 1
+        self.assertEqual(l['Despesas Operacionais']['total'], -200)  # as do último mês encerrado
+        self.assertEqual(l['(+) Depreciação']['total'], 50)
+        self.assertEqual(l['Receita Líquida']['estimado'], [])
+        self.assertEqual(l['Lucro Bruto']['estimado'], ['2026-11'])

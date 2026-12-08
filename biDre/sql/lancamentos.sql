@@ -1,0 +1,70 @@
+-- fLancContabil do Power BI "DRE - Dagoberto Barcellos" (modelo de 08/12/2026): lançamentos contábeis das contas de
+-- resultado, débito (+) e crédito (-), classificados em Nivel 1 e Nivel 2 do DRE pelo prefixo da conta. Mesmos filtros
+-- e mesma classificação do BI; ficaram de fora as colunas de texto (ANALITICO, SERVICO), e sai agregado por
+-- mês x empresa/filial x conta. O ENCERRADO do BI é calculado à parte (dre.meses_encerrados).
+-- Não pôr nome com dois-pontos em comentário (o SQLAlchemy trata como parâmetro).
+WITH L AS (
+    SELECT LANCEMP, LANCFIL, LANCDATA, LANCVALOR VALOR, PC.PCCONTA, PC.PCNOME
+    FROM LANCAMENTO LAN (NOLOCK)
+    JOIN EMPRESA (NOLOCK) ON EMPCOD = LANCEMP
+    JOIN PLANO PC (NOLOCK) ON PCCONTA = LANCDEB
+    LEFT OUTER JOIN REFERENCIA (NOLOCK) ON REFCOD = LANCTIPOREF
+    WHERE LANCSIT = 0 AND LANCDATA >= :desde AND LANCDATA < :ate
+      AND (PCCONTA LIKE '3101%' OR PCCONTA LIKE '3102%' OR PCCONTA LIKE '3103%' OR PCCONTA LIKE '3109%' OR PCCONTA LIKE '32%'
+        OR PCCONTA LIKE '3401%' OR PCCONTA LIKE '3402%' OR PCCONTA LIKE '3403%' OR PCCONTA LIKE '3404%' OR PCCONTA LIKE '3405%'
+        OR PCCONTA LIKE '35%' OR PCCONTA LIKE '38%' OR PCCONTA LIKE '37%' OR PCCONTA LIKE '3901%')
+      AND (REFENCERSN = 'N' OR REFENCERSN IS NULL)
+      AND LANCNATUREZA <> 3
+    UNION ALL
+    SELECT LANCEMP, LANCFIL, LANCDATA, -LANCVALOR, PC.PCCONTA, PC.PCNOME
+    FROM LANCAMENTO LAN (NOLOCK)
+    JOIN EMPRESA (NOLOCK) ON EMPCOD = LANCEMP
+    JOIN PLANO PC (NOLOCK) ON PCCONTA = LANCCRED
+    LEFT OUTER JOIN REFERENCIA (NOLOCK) ON REFCOD = LANCTIPOREF
+    WHERE LANCSIT = 0 AND LANCDATA >= :desde AND LANCDATA < :ate
+      AND (PCCONTA LIKE '3101%' OR PCCONTA LIKE '3102%' OR PCCONTA LIKE '3103%' OR PCCONTA LIKE '3109%' OR PCCONTA LIKE '32%'
+        OR PCCONTA LIKE '3401%' OR PCCONTA LIKE '3402%' OR PCCONTA LIKE '3403%' OR PCCONTA LIKE '3404%' OR PCCONTA LIKE '3405%'
+        OR PCCONTA LIKE '35%' OR PCCONTA LIKE '38%' OR PCCONTA LIKE '37%' OR PCCONTA LIKE '3901%')
+      AND (REFENCERSN = 'N' OR REFENCERSN IS NULL)
+      AND LANCNATUREZA <> 3
+)
+SELECT
+    YEAR(LANCDATA) * 100 + MONTH(LANCDATA) MESANO, LANCEMP NFEMP, LANCFIL NFFIL,
+    MAX(EMP.EMPNOME) EMPRESA, MAX(CASE WHEN LANCFIL = 0 THEN 'MATRIZ' ELSE FIL.FILSIGLA END) FILIAL,
+    PCCONTA CONTA, MAX(PCNOME) CONTA_NOME,
+    CASE WHEN PCCONTA LIKE '3101%' OR PCCONTA LIKE '3102%' OR PCCONTA LIKE '3103%' THEN 'Receita Bruta'
+         WHEN PCCONTA LIKE '3109%' THEN 'Deduções de Vendas'
+         WHEN PCCONTA LIKE '32%' THEN 'Custos'
+         WHEN PCCONTA LIKE '3401%' OR PCCONTA LIKE '3402%' OR PCCONTA LIKE '3403%' OR PCCONTA LIKE '3404%' OR PCCONTA LIKE '3405%' THEN 'Despesas Operacionais'
+         WHEN PCCONTA LIKE '35%' THEN 'Resultado Financeiro'
+         WHEN PCCONTA LIKE '37%' THEN 'Ajustes Períodos Anteriores'
+         WHEN PCCONTA LIKE '38%' THEN 'Não Operacional'
+         WHEN PCCONTA LIKE '3901%' THEN 'Imposto e Contribuição'
+         ELSE 'SEM CLASSIFICAÇÃO' END NIVEL1,
+    CASE WHEN PCCONTA LIKE '310101%' THEN 'Receita de Produção Própria'
+         WHEN PCCONTA LIKE '310102%' THEN 'Revenda'
+         WHEN PCCONTA LIKE '3102%'   THEN 'Receita Com Serviço'
+         WHEN PCCONTA LIKE '3103%'   THEN 'Outras Receiras'
+         WHEN PCCONTA LIKE '310901%' THEN '(-) Impostos'
+         WHEN PCCONTA LIKE '310902%' THEN '(-) Vendas Canceladas / Devoluções'
+         WHEN PCCONTA LIKE '310903%' THEN '(-) Descontos'
+         WHEN PCCONTA LIKE '320101%' THEN '(-) Custo de Produtos Vendidos'
+         WHEN PCCONTA LIKE '320102%' THEN '(-) Custo de Mercadorias Vendidas'
+         WHEN PCCONTA LIKE '320103%' THEN '(-) Custo de Serviços Prestados'
+         WHEN PCCONTA LIKE '3401%' THEN '(-) Despesas Administrativas'
+         WHEN PCCONTA LIKE '3402%' THEN '(-) Despesas Vendas / Comercial'
+         WHEN PCCONTA LIKE '3405%' THEN '(-) Despesas Tributarias'
+         WHEN PCCONTA LIKE '3404%' THEN 'Outras Receitas / Despesas'
+         WHEN PCCONTA LIKE '3403%' THEN '(-) Despesas Indedutiveis'
+         WHEN PCCONTA LIKE '37%'   THEN 'Ajustes Períodos Anteriores'
+         WHEN PCCONTA LIKE '350101%' THEN 'Receitas Financeiras'
+         WHEN PCCONTA LIKE '350102%' THEN '(-) Despesas Financeiras'
+         WHEN PCCONTA LIKE '3502%' THEN 'Variação Cambial'
+         WHEN PCCONTA LIKE '3801011000002%' THEN 'Receitas'
+         WHEN PCCONTA LIKE '3801011000001%' THEN '(-) Ganho / Perda no Capital'
+         ELSE 'SEM CLASSIFICAÇÃO' END NIVEL2,
+    SUM(VALOR) VALOR
+FROM L
+LEFT JOIN EMPRESA EMP (NOLOCK) ON EMP.EMPCOD = L.LANCEMP
+LEFT JOIN FILIAL FIL (NOLOCK) ON FIL.FILCOD = L.LANCFIL
+GROUP BY YEAR(LANCDATA) * 100 + MONTH(LANCDATA), LANCEMP, LANCFIL, PCCONTA

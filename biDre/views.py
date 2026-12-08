@@ -36,3 +36,20 @@ class DemonstrativoView(APIView):
         except Exception as exc:  # SGA fora, consulta quebrada
             logger.exception('BI DRE — demonstrativo')
             return Response({'detail': f'Falha na consulta ao SGA: {exc}'}, status=status.HTTP_502_BAD_GATEWAY)
+
+
+class DemonstracaoView(APIView):
+    """Página "Demonstração de Resultado" do BI (DRE contábil): ?de=AAAA-MM&ate=AAAA-MM (padrão: mês atual)
+    e ?filial= (repetível)."""
+    permission_classes = [TemAcessoBiDre]
+
+    def get(self, request):
+        from . import contabil
+        p = request.query_params
+        try:
+            return Response(contabil.demonstracao(p.get('de'), p.get('ate'), [v for v in p.getlist('filial') if v]))
+        except ValueError as exc:
+            return Response({'detail': str(exc) or 'Mês inválido (AAAA-MM).'}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as exc:  # SGA fora, consulta quebrada
+            logger.exception('BI DRE — demonstração de resultado')
+            return Response({'detail': f'Falha na consulta ao SGA: {exc}'}, status=status.HTTP_502_BAD_GATEWAY)

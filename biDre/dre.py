@@ -98,6 +98,14 @@ def referencia(mes: int, encerrados: set[int]) -> int | None:
     return max(anteriores) if anteriores else None
 
 
+def rotulos_filial(df: pd.DataFrame) -> pd.Series:
+    """Rótulo da empresa/filial: só a filial na Dagoberto (empresa 1, como no BI); nas outras empresas,
+    'EMPRESA · FILIAL' — a DB Transportes também tem MATRIZ."""
+    fil = df['FILIAL'].fillna('').astype(str).str.strip()
+    emp = df['EMPRESA'].fillna('').astype(str).str.strip().str.replace(r'\s+(LTDA|S\.?A\.?|S/A)$', '', regex=True)
+    return fil.where(df['NFEMP'].astype(int) == 1, emp + ' · ' + fil)
+
+
 # ── Dados ──────────────────────────────────────────────────────────────────────────────────
 
 def _base(mes_ini: int, mes_fim: int) -> pd.DataFrame:
@@ -124,7 +132,7 @@ def calcular(df: pd.DataFrame, encerrados: set[int], mes_ini: int, mes_fim: int)
         df[c] = pd.to_numeric(df[c], errors='coerce').fillna(0.0)
     df['MESANO'] = df['MESANO'].astype(int)
     df['EMPFIL'] = df['NFEMP'].astype(int) * 100 + df['NFFIL'].astype(int)
-    df['EMPFIL_NOME'] = df['FILIAL'].fillna('').astype(str).str.strip()
+    df['EMPFIL_NOME'] = rotulos_filial(df)
     for c in ('LINHA_PRODUTO', 'GRUPO', 'GRUPO_COMERCIAL', 'LOCAL_PRODUCAO', 'PRODUTO', 'UNIDADE'):
         df[c] = df[c].fillna('NAO INFORMADO').astype(str).str.strip()
     df['ESTOQUE_CODIGO'] = df['ESTOQUE_CODIGO'].astype(str).str.strip()
