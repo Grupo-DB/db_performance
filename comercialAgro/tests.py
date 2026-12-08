@@ -302,3 +302,30 @@ class ComprasClienteTests(TestCase):
             r = c.get(f'/comercialAgro/produtores/{p.id}/compras/')
         self.assertEqual(r.status_code, 200, r.data)
         f.assert_called_once_with(73)
+
+
+class VendasDetalheTests(SimpleTestCase):
+    """08/12/2026: mês a mês × ano anterior (até o mesmo dia), principais clientes e produtos."""
+
+    def _ped(self, n, cli, d, t):
+        return {'pedido': n, 'cliente': cli, 'nome': f'C{cli}', 'data': d, 'toneladas': t, 'valor': t * 100,
+                'saldo_t': 0.0, 'carregando': False}
+
+    def test_detalhe(self):
+        from . import erp_agro
+        atual = [self._ped(1, 7, date(2026, 1, 10), 30), self._ped(2, 8, date(2026, 3, 5), 50), self._ped(3, 7, date(2026, 3, 9), 20)]
+        anterior = [self._ped(9, 7, date(2025, 2, 1), 40), self._ped(10, 7, date(2025, 12, 20), 100)]
+
+        def ped(reps, desde, ate):
+            return anterior if desde.year == 2025 and ate.year == 2026 and desde.month == 1 and desde.day == 1 else (
+                atual if desde == date(2026, 1, 1) else [])
+        with mock.patch.object(erp_agro, 'pedidos', side_effect=ped), \
+                mock.patch.object(erp_agro, 'vendas_por_produto', return_value=[]):
+            d = erp_agro.vendas([1], 2026, date(2026, 12, 8), detalhe=True)
+            simples = erp_agro.vendas([1], 2026, date(2026, 12, 8))
+        self.assertEqual([m['toneladas'] for m in d['mensal']][:3], [30, 0, 70])
+        self.assertEqual(d['mensal'][11]['anterior_t'], 100)
+        self.assertEqual(d['anterior_periodo_t'], 40)   # 20/12/2025 fica fora (depois de 08/12)
+        self.assertEqual(d['anterior_total_t'], 140)
+        self.assertEqual([(c['cliente'], c['toneladas'], c['pedidos']) for c in d['clientes']], [(7, 50, 2), (8, 50, 1)])
+        self.assertNotIn('mensal', simples)

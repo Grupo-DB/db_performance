@@ -119,8 +119,9 @@ def pedidos(repcods, desde: date, ate: date) -> list[dict]:
     return linhas
 
 
-def vendas(repcods, ano: int, hoje: date | None = None) -> dict:
-    """Minhas vendas no ano (safra = ano civil): vendido, valor, clientes, saldo a carregar."""
+def vendas(repcods, ano: int, hoje: date | None = None, detalhe: bool = False) -> dict:
+    """Minhas vendas no ano (safra = ano civil): vendido, valor, clientes, saldo a carregar.
+    `detalhe` (só a tela de Vendas) junta mês a mês × ano anterior, principais clientes e produtos."""
     hoje = hoje or date.today()
     peds = pedidos(repcods, date(ano, 1, 1), date(ano + 1, 1, 1))
     # Carteira ativa = clientes com pedido agro do vendedor nos 24 meses até hoje.
@@ -143,7 +144,7 @@ def vendas(repcods, ano: int, hoje: date | None = None) -> dict:
         if p['pedido'] not in vistos:
             vistos.add(p['pedido'])
             saldo.append(p)
-    return {
+    out = {
         'ano': ano,
         'toneladas': round(toneladas, 1),
         'valor': round(valor, 2),
@@ -155,6 +156,72 @@ def vendas(repcods, ano: int, hoje: date | None = None) -> dict:
         'a_carregar': saldo,
         'sem_compra': sem_compra,
     }
+    if detalhe:
+        out.update(_vendas_detalhe(repcods, ano, hoje, peds))
+    return out
+
+
+def _vendas_detalhe(repcods, ano: int, hoje: date, peds: list[dict]) -> dict:
+    # 08/12/2026 — tela de Vendas modernizada: mês a mês × ano anterior, principais clientes e produtos.
+    ant = pedidos(repcods, date(ano - 1, 1, 1), date(ano, 1, 1))
+    mensal = [{'mes': m, 'toneladas': 0.0, 'valor': 0.0, 'anterior_t': 0.0} for m in range(1, 13)]
+    for p in peds:
+        mensal[p['data'].month - 1]['toneladas'] += p['toneladas']
+        mensal[p['data'].month - 1]['valor'] += p['valor']
+    for p in ant:
+        mensal[p['data'].month - 1]['anterior_t'] += p['toneladas']
+    for m in mensal:
+        m['toneladas'], m['valor'], m['anterior_t'] = round(m['toneladas'], 1), round(m['valor'], 2), round(m['anterior_t'], 1)
+    # Mesmo período do ano anterior: até o mesmo dia (ano corrente) ou o ano inteiro (ano fechado).
+    if ano == hoje.year:
+        try:
+            limite = hoje.replace(year=ano - 1)
+        except ValueError:  # 29/02
+            limite = hoje.replace(year=ano - 1, day=28)
+        ant_periodo = sum(p['toneladas'] for p in ant if p['data'] <= limite)
+    else:
+        ant_periodo = sum(p['toneladas'] for p in ant)
+    por_cli: dict[int, dict] = {}
+    for p in peds:
+        c = por_cli.setdefault(p['cliente'], {'cliente': p['cliente'], 'nome': p['nome'], 'toneladas': 0.0, 'valor': 0.0, 'pedidos': 0})
+        c['toneladas'] += p['toneladas']
+        c['valor'] += p['valor']
+        c['pedidos'] += 1
+    clientes = sorted(por_cli.values(), key=lambda c: c['toneladas'], reverse=True)
+    for c in clientes:
+        c['toneladas'], c['valor'] = round(c['toneladas'], 1), round(c['valor'], 2)
+    return {
+        'mensal': mensal,
+        'anterior_periodo_t': round(ant_periodo, 1),
+        'anterior_total_t': round(sum(p['toneladas'] for p in ant), 1),
+        'clientes': clientes[:15],
+        'produtos': vendas_por_produto(repcods, ano),
+    }
+
+
+def vendas_por_produto(repcods, ano: int) -> list[dict]:
+    """Toneladas, valor e preço médio por produto agro nos pedidos do vendedor no ano."""
+    chave = f'comercialAgro:vendas_prod:{_reps(repcods)}:{ano}'
+    v = cache.get(chave)
+    if v is None:
+        linhas = base._limpar(base._rows(f"""
+            SELECT E.ESTQCOD cod, E.ESTQNOME produto, SUM({_TONS}) toneladas, SUM(I.IPEDQUANT * I.IPEDUNIT) valor,
+                   COUNT(DISTINCT P.PEDCLI) clientes
+            FROM PEDIDO P
+            JOIN ITEMPEDIDO I ON I.IPEDPED = P.PEDNUM
+            JOIN ESTOQUE E ON E.ESTQCOD = I.IPEDESTQ
+            WHERE P.PEDSIT = 0 AND E.ESTQGALM IN ({_AGRO}) AND P.PEDREP IN ({_reps(repcods)})
+              AND P.PEDDATA >= :desde AND P.PEDDATA < :ate
+            GROUP BY E.ESTQCOD, E.ESTQNOME
+            ORDER BY SUM({_TONS}) DESC
+        """, desde=_d(date(ano, 1, 1)), ate=_d(date(ano + 1, 1, 1))))
+        v = []
+        for l in linhas:
+            t, val = float(l['toneladas'] or 0), float(l['valor'] or 0)
+            v.append({'cod': int(l['cod']), 'produto': (l['produto'] or '').strip(), 'toneladas': round(t, 1),
+                      'valor': round(val, 2), 'preco_medio_t': round(val / t, 2) if t else None, 'clientes': int(l['clientes'])})
+        cache.set(chave, v, CACHE_SEG)
+    return v
 
 
 def media_preco(repcods, produto: int, ano: int) -> float | None:

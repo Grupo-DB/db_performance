@@ -601,7 +601,7 @@ class VendasView(APIView):
         hoje = timezone.localdate()
         ano = int(request.query_params.get('ano') or hoje.year)
         try:
-            dados = erp_agro.vendas(_repcods_de(request), ano, hoje)
+            dados = erp_agro.vendas(_repcods_de(request), ano, hoje, detalhe=True)
         except Exception as exc:
             return _erro_sga(exc)
         vend = _vendedor_filtro(request)
