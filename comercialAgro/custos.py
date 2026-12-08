@@ -4,7 +4,7 @@
 Fonte = a mesma da tela /bi/dre (aba Produtos): CUSTOGERENCIAL do SGA lido pela venda do mês,
 Custo = Custo Total − Doação, custo médio = Custo ÷ t. Vale o ÚLTIMO MÊS FECHADO em que o produto
 vendeu naquela empresa/filial (até MESES_ATRAS meses fechados para trás); mês aberto não serve
-porque o custo só existe depois do fechamento. Só o gestor vê (views.CotacaoViewSet).
+porque o custo só existe depois do fechamento. Gestor e vendedores veem (views.ve_custo); o interno não.
 """
 from __future__ import annotations
 

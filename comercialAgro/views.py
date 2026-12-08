@@ -51,6 +51,11 @@ def vendedor_de(user) -> VendedorAgro | None:
     return VendedorAgro.objects.filter(user=user, ativo=True).first()
 
 
+def ve_custo(user) -> bool:
+    """Custo médio do DRE nas cotações: gestor e vendedores (08/12: pedido do usuário). O interno não."""
+    return eh_gestor(user) or vendedor_de(user) is not None
+
+
 def ve_tudo(user) -> bool:
     return eh_interno(user)
 
@@ -365,13 +370,16 @@ class ProdutosView(APIView):
     def get(self, request):
         cli = request.query_params.get('cliente')
         try:
-            return Response(erp_agro.produtos(0, int(cli) if cli else None))
+            itens = erp_agro.produtos(0, int(cli) if cli else None)
         except Exception as exc:
             return _erro_sga(exc)
+        if ve_custo(request.user):
+            itens = [{**p, 'custo': _custo_cotacao(p['cod'], 0, None, 0)['custo']} for p in itens]
+        return Response(itens)
 
 
 def _custo_cotacao(produto, filial, preco, prazo) -> dict:
-    """Custo médio do último mês fechado (DRE) e a margem da cotação. Só para o gestor."""
+    """Custo médio do último mês fechado (DRE) e a margem da cotação. Só para quem `ve_custo`."""
     try:
         cm = custos.custo_medio(produto, filial)
     except Exception as exc:
@@ -405,8 +413,8 @@ class CotacaoViewSet(viewsets.ModelViewSet):
 
     def list(self, request, *args, **kwargs):
         resp = super().list(request, *args, **kwargs)
-        # Fila do gestor: margem sobre o custo médio em cada cartão (só o gestor vê custo).
-        if request.query_params.get('modo') == 'aprovacao' and eh_gestor(request.user):
+        # Margem sobre o custo médio em cada cartão (gestor e vendedores; o interno não vê custo).
+        if ve_custo(request.user):
             for item in resp.data:
                 item.update(_custo_cotacao(item['produto_cod'], item['filial'], item['preco_final'], item['prazo_final']))
         return resp
@@ -462,7 +470,7 @@ class CotacaoViewSet(viewsets.ModelViewSet):
         except Exception as exc:
             logger.warning('Comercial Agro: cotação sem contexto do SGA: %s', exc)
         dados['taxa_mensal'] = regras.TAXA_MENSAL
-        if eh_gestor(request.user):
+        if ve_custo(request.user):
             dados.update(_custo_cotacao(c.produto_cod, c.filial, c.preco_final, c.prazo_final))
         return Response(dados)
 

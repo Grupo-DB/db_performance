@@ -54,7 +54,7 @@ CUSTO = {'custo_t': 60.0, 'mes': '2026-11', 'quant_t': 19816.17, 'preco_medio_t'
 @mock.patch('comercialAgro.erp_agro.financeiro', return_value={'vencido': 0, 'bloqueado': False})
 @mock.patch('comercialAgro.erp_agro.produtos', return_value=PRODUTOS)
 class CustoNaCotacaoTests(TestCase):
-    """Custo médio do DRE só para o gestor (vendedor e interno não veem custo)."""
+    """Custo médio do DRE para gestor e vendedores; o interno não vê custo."""
 
     def test_so_o_gestor_ve(self, *_):
         vend_user = User.objects.create_user('paulo')
@@ -76,11 +76,17 @@ class CustoNaCotacaoTests(TestCase):
         self.assertEqual((d['custo']['custo_t'], d['margem']), (60.0, {'margem_t': 26.0, 'pct': 30.2}))
         fila = clientes['lucas'].get('/comercialAgro/cotacoes/?modo=aprovacao').data
         self.assertEqual(fila[0]['margem']['margem_t'], 26.0)
-        for u in ('paulo', 'rai'):
-            self.assertNotIn('custo', clientes[u].get(f'/comercialAgro/cotacoes/{cid}/').data)
-            self.assertNotIn('custo', clientes[u].get('/comercialAgro/cotacoes/').data[0])
+        d = clientes['paulo'].get(f'/comercialAgro/cotacoes/{cid}/').data
+        self.assertEqual(d['margem'], {'margem_t': 26.0, 'pct': 30.2})
+        self.assertEqual(clientes['paulo'].get('/comercialAgro/cotacoes/').data[0]['custo']['custo_t'], 60.0)
+        self.assertEqual(clientes['paulo'].get('/comercialAgro/produtos/').data[0]['custo']['custo_t'], 60.0)
+        self.assertNotIn('custo', clientes['rai'].get(f'/comercialAgro/cotacoes/{cid}/').data)
+        self.assertNotIn('custo', clientes['rai'].get('/comercialAgro/cotacoes/?modo=fila').data[0] if
+                         clientes['rai'].get('/comercialAgro/cotacoes/?modo=fila').data else {})
+        self.assertNotIn('custo', clientes['rai'].get('/comercialAgro/produtos/').data[0])
 
 
+@mock.patch('comercialAgro.custos.custo_medio', return_value=None)
 @mock.patch('comercialAgro.erp_agro.financeiro', return_value={'vencido': 0, 'bloqueado': False})
 @mock.patch('comercialAgro.erp_agro.produtos', return_value=PRODUTOS)
 class FluxoTests(TestCase):
