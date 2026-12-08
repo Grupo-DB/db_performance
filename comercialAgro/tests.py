@@ -38,6 +38,49 @@ class RegrasTests(SimpleTestCase):
         self.assertEqual(dif, [{'campo': 'prazo', 'aprovado': 60.0, 'lancado': 90.0}])
 
 
+class MargemTests(SimpleTestCase):
+    def test_margem_a_vista_e_com_prazo(self):
+        self.assertEqual(regras.margem(86, 0, 60, 0), {'margem_t': 26.0, 'pct': 30.2})
+        # 90 dias: 86 vira 82,98 à vista; 0,5% de impostos sai antes do custo
+        self.assertEqual(regras.margem(86, 90, 60, 0.5), {'margem_t': 22.57, 'pct': 27.2})
+        self.assertIsNone(regras.margem(86, 0, None))
+
+
+CUSTO = {'custo_t': 60.0, 'mes': '2026-11', 'quant_t': 19816.17, 'preco_medio_t': 84.35, 'deducoes_pct': 0.0}
+
+
+@mock.patch('comercialAgro.custos.custo_medio', return_value=CUSTO)
+@mock.patch('comercialAgro.erp_agro.media_preco', return_value=None)
+@mock.patch('comercialAgro.erp_agro.financeiro', return_value={'vencido': 0, 'bloqueado': False})
+@mock.patch('comercialAgro.erp_agro.produtos', return_value=PRODUTOS)
+class CustoNaCotacaoTests(TestCase):
+    """Custo médio do DRE só para o gestor (vendedor e interno não veem custo)."""
+
+    def test_so_o_gestor_ve(self, *_):
+        vend_user = User.objects.create_user('paulo')
+        VendedorAgro.objects.create(user=vend_user, repcods=[82])
+        gestor = User.objects.create_user('lucas')
+        gestor.groups.add(Group.objects.get_or_create(name='agroGestor')[0])
+        interno = User.objects.create_user('rai')
+        interno.groups.add(Group.objects.get_or_create(name='agroInterno')[0])
+        p = Produtor.objects.create(nome='Ernesto')
+        clientes = {}
+        for u in (vend_user, gestor, interno):
+            clientes[u.username] = APIClient()
+            clientes[u.username].force_authenticate(u)
+        r = clientes['paulo'].post('/comercialAgro/cotacoes/', {'produtor': p.id, 'produto_cod': 1, 'volume_t': '400',
+                                                                'retirada': '2027-05-15', 'preco': '86', 'prazo_dias': 0},
+                                   format='json')
+        cid = r.data['id']
+        d = clientes['lucas'].get(f'/comercialAgro/cotacoes/{cid}/').data
+        self.assertEqual((d['custo']['custo_t'], d['margem']), (60.0, {'margem_t': 26.0, 'pct': 30.2}))
+        fila = clientes['lucas'].get('/comercialAgro/cotacoes/?modo=aprovacao').data
+        self.assertEqual(fila[0]['margem']['margem_t'], 26.0)
+        for u in ('paulo', 'rai'):
+            self.assertNotIn('custo', clientes[u].get(f'/comercialAgro/cotacoes/{cid}/').data)
+            self.assertNotIn('custo', clientes[u].get('/comercialAgro/cotacoes/').data[0])
+
+
 @mock.patch('comercialAgro.erp_agro.financeiro', return_value={'vencido': 0, 'bloqueado': False})
 @mock.patch('comercialAgro.erp_agro.produtos', return_value=PRODUTOS)
 class FluxoTests(TestCase):

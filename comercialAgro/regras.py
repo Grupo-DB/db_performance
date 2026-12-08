@@ -55,6 +55,20 @@ def desconto_efetivo(preco, prazo_dias: int, padrao) -> float | None:
     return desconto_pct(a_vista(preco, prazo_dias), padrao)
 
 
+def margem(preco, prazo_dias: int, custo_t, deducoes_pct=0.0) -> dict | None:
+    """Margem por tonelada sobre o custo médio (regra do DRE: lucro bruto = receita líquida − custo).
+
+    Preço comparado no equivalente à vista (o prazo custa dinheiro), menos ICMS/PIS/COFINS na
+    proporção do mês do custo. `pct` = margem ÷ preço à vista (a M.C do DRE é lucro ÷ receita bruta)."""
+    p, c = _f(preco), _f(custo_t)
+    if p is None or c is None or p <= 0:
+        return None
+    bruto = a_vista(p, prazo_dias)
+    liquido = bruto * (1 - (_f(deducoes_pct) or 0.0) / 100)
+    m = liquido - c
+    return {'margem_t': round(m, 2), 'pct': round(100 * m / bruto, 1)}
+
+
 def precisa_aprovacao(preco, prazo_dias: int, padrao) -> bool:
     if APROVAR_TODAS or not _f(padrao):
         return True

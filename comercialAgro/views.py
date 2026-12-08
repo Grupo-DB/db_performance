@@ -16,7 +16,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import erp_agro, regras
+from . import custos, erp_agro, regras
 from .models import Contato, Cotacao, MetaAgro, Produtor, VendedorAgro, nome_usuario
 from .serializers import (ContatoSerializer, CotacaoSerializer, MetaAgroSerializer, ProdutorSerializer,
                           VendedorAgroSerializer)
@@ -370,6 +370,16 @@ class ProdutosView(APIView):
             return _erro_sga(exc)
 
 
+def _custo_cotacao(produto, filial, preco, prazo) -> dict:
+    """Custo médio do último mês fechado (DRE) e a margem da cotação. Só para o gestor."""
+    try:
+        cm = custos.custo_medio(produto, filial)
+    except Exception as exc:
+        logger.warning('Comercial Agro: cotação sem custo médio: %s', exc)
+        return {'custo': None, 'margem': None}
+    return {'custo': cm, 'margem': regras.margem(preco, prazo, cm['custo_t'], cm['deducoes_pct']) if cm else None}
+
+
 # ── Cotações ────────────────────────────────────────────────────────────────
 
 class CotacaoViewSet(viewsets.ModelViewSet):
@@ -392,6 +402,14 @@ class CotacaoViewSet(viewsets.ModelViewSet):
         if st:
             qs = qs.filter(status__in=st.split(','))
         return qs[:300] if self.action == 'list' else qs
+
+    def list(self, request, *args, **kwargs):
+        resp = super().list(request, *args, **kwargs)
+        # Fila do gestor: margem sobre o custo médio em cada cartão (só o gestor vê custo).
+        if request.query_params.get('modo') == 'aprovacao' and eh_gestor(request.user):
+            for item in resp.data:
+                item.update(_custo_cotacao(item['produto_cod'], item['filial'], item['preco_final'], item['prazo_final']))
+        return resp
 
     def create(self, request, *args, **kwargs):
         ser = self.get_serializer(data=request.data)
@@ -444,6 +462,8 @@ class CotacaoViewSet(viewsets.ModelViewSet):
         except Exception as exc:
             logger.warning('Comercial Agro: cotação sem contexto do SGA: %s', exc)
         dados['taxa_mensal'] = regras.TAXA_MENSAL
+        if eh_gestor(request.user):
+            dados.update(_custo_cotacao(c.produto_cod, c.filial, c.preco_final, c.prazo_final))
         return Response(dados)
 
     @action(detail=True, methods=['post'], permission_classes=[EhGestor])
