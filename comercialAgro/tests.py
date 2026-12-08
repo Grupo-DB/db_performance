@@ -84,6 +84,10 @@ class CustoNaCotacaoTests(TestCase):
         self.assertNotIn('custo', clientes['rai'].get('/comercialAgro/cotacoes/?modo=fila').data[0] if
                          clientes['rai'].get('/comercialAgro/cotacoes/?modo=fila').data else {})
         self.assertNotIn('custo', clientes['rai'].get('/comercialAgro/produtos/').data[0])
+        serie = {'meses': [CUSTO], 'total': {'meses': 1, 'quant_t': 19816.17, 'custo_t': 60.0, 'preco_medio_t': 84.35}}
+        with mock.patch('comercialAgro.custos.historico', return_value=serie):
+            self.assertEqual(clientes['paulo'].get('/comercialAgro/custos/1/').data, serie)
+            self.assertEqual(clientes['rai'].get('/comercialAgro/custos/1/').status_code, 403)
 
 
 @mock.patch('comercialAgro.custos.custo_medio', return_value=None)

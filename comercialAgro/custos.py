@@ -14,18 +14,32 @@ from django.core.cache import cache
 
 from biDre import dre
 
-MESES_ATRAS = 6
+# 08/12: 12 meses fechados — o último com venda vale na cotação e a série inteira aparece ao clicar no custo.
+MESES_ATRAS = 12
 CACHE_SEG = 60 * 60
 
 
+def _linha(mes: int, r) -> dict:
+    rb, q = float(r['RECEITA_BRUTA']), float(r['QUANT'])
+    return {
+        'mes': dre.mes_txt(int(mes)),
+        'custo_t': round(float(r['CUSTO']) / q, 2),
+        'quant_t': round(q, 2),
+        'preco_medio_t': round(rb / q, 2),
+        # ICMS+PIS+COFINS sobre a receita bruta no mesmo mês (calcário ~0,4%; cal ~0%)
+        'deducoes_pct': round(100 * float(r['ICMS'] + r['PIS'] + r['COFINS']) / rb, 2) if rb else 0.0,
+    }
+
+
 def _tabela(empfil: int) -> dict:
-    """{produto_cod: {...}} de uma empresa/filial, do mês fechado mais recente com venda de cada produto."""
+    """{produto_cod: {'meses': [...mais recente primeiro], 'total': {...}}} de uma empresa/filial,
+    só meses fechados com venda e custo."""
     encerrados = dre.meses_encerrados()
     hoje = date.today().year * 100 + date.today().month
     fechados = sorted((m for m in encerrados if m <= hoje), reverse=True)[:MESES_ATRAS]
     if not fechados:
         return {}
-    chave = f'agro:custos:{empfil}:{fechados[0]}'
+    chave = f'agro:custos12:{empfil}:{fechados[0]}'
     if (v := cache.get(chave)) is not None:
         return v
     ini, fim = fechados[-1], fechados[0]
@@ -38,21 +52,28 @@ def _tabela(empfil: int) -> dict:
             cod = int(cod)
         except ValueError:
             continue
-        if cod in tabela or r['CUSTO'] <= 0:
+        if r['CUSTO'] <= 0:
             continue
-        rb = float(r['RECEITA_BRUTA'])
-        tabela[cod] = {
-            'custo_t': round(float(r['CUSTO']) / float(r['QUANT']), 2),
-            'mes': dre.mes_txt(int(mes)),
-            'quant_t': round(float(r['QUANT']), 2),
-            'preco_medio_t': round(rb / float(r['QUANT']), 2),
-            # ICMS+PIS+COFINS sobre a receita bruta no mesmo mês (calcário ~0,4%; cal ~0%)
-            'deducoes_pct': round(100 * float(r['ICMS'] + r['PIS'] + r['COFINS']) / rb, 2) if rb else 0.0,
+        tabela.setdefault(cod, {'meses': []})['meses'].append(_linha(mes, r))
+    for item in tabela.values():
+        q = sum(m['quant_t'] for m in item['meses'])
+        item['total'] = {
+            'meses': len(item['meses']), 'quant_t': round(q, 2),
+            # média ponderada pelas toneladas (custo total ÷ t total do período)
+            'custo_t': round(sum(m['custo_t'] * m['quant_t'] for m in item['meses']) / q, 2),
+            'preco_medio_t': round(sum(m['preco_medio_t'] * m['quant_t'] for m in item['meses']) / q, 2),
         }
     cache.set(chave, tabela, CACHE_SEG)
     return tabela
 
 
 def custo_medio(produto_cod: int, filial: int = 0, empresa: int = 1) -> dict | None:
-    """Custo médio do produto na empresa/filial da cotação (padrão: matriz = empresa 1, filial 0)."""
-    return _tabela(empresa * 100 + int(filial or 0)).get(int(produto_cod))
+    """Custo do último mês fechado com venda do produto na empresa/filial da cotação (matriz = 1/0)."""
+    item = _tabela(empresa * 100 + int(filial or 0)).get(int(produto_cod))
+    return item['meses'][0] if item else None
+
+
+def historico(produto_cod: int, filial: int = 0, empresa: int = 1) -> dict:
+    """Série dos últimos 12 meses fechados (mês a mês + média ponderada) para o detalhe do custo."""
+    item = _tabela(empresa * 100 + int(filial or 0)).get(int(produto_cod))
+    return item or {'meses': [], 'total': None}

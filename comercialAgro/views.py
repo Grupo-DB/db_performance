@@ -388,6 +388,19 @@ def _custo_cotacao(produto, filial, preco, prazo) -> dict:
     return {'custo': cm, 'margem': regras.margem(preco, prazo, cm['custo_t'], cm['deducoes_pct']) if cm else None}
 
 
+class CustoHistoricoView(APIView):
+    """Custo médio do produto mês a mês (12 meses fechados), aberto ao clicar no custo."""
+    permission_classes = [TemAcesso]
+
+    def get(self, request, produto):
+        if not ve_custo(request.user):
+            return Response({'detail': 'Sem acesso ao custo.'}, status=403)
+        try:
+            return Response(custos.historico(produto, int(request.query_params.get('filial') or 0)))
+        except Exception as exc:
+            return _erro_sga(exc)
+
+
 # ── Cotações ────────────────────────────────────────────────────────────────
 
 class CotacaoViewSet(viewsets.ModelViewSet):
