@@ -67,6 +67,7 @@ class MontarTests(TestCase):
         itens = {i['codigo']: i for i in d['listas'][0]['itens']}
         self.assertEqual(itens[1]['situacao'], 'atencao')        # 30 ÷ 2/dia = 15 dias < 30
         self.assertEqual(itens[1]['cobertura_dias'], 15)
+        self.assertEqual(itens[1]['custo'], 10.0)                # valor ÷ saldo (o df não guarda o CUSTO)
         self.assertEqual(itens[1]['sugestao'], 30)                # cobrir 30 dias = 60 − 30
         self.assertEqual(itens[4]['situacao'], 'sem_estoque')
         self.assertEqual(itens[4]['sugestao'], 20)                # 30 − 0 − 10 em compra

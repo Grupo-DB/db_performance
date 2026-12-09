@@ -115,7 +115,8 @@ def montar_item(it, r, cons: dict | None, lista) -> dict:
         'observacao_em': it.observacao_em.isoformat() if it.observacao_em else None,
         'saldo': round(saldo, 3),
         'saldo_fabrica': round(_n(getattr(r, 'SALDO_FABRICA', 0.0)), 3) if r is not None else 0.0,
-        'custo': round(_n(getattr(r, 'CUSTO', 0.0)), 4) if r is not None else 0.0,
+        # O df do almoxarifado soma as filiais e guarda só o VALOR (o CUSTO some no groupby): custo = valor ÷ saldo.
+        'custo': round(_n(r.VALOR) / saldo, 4) if r is not None and saldo > 0 else round(_n(getattr(r, 'CUSTO', 0.0)), 4) if r is not None else 0.0,
         'valor': round(_n(getattr(r, 'VALOR', 0.0)), 2) if r is not None else 0.0,
         'minimo_sga': round(_n(getattr(r, 'MINIMO_SGA', getattr(r, 'MINIMO', 0.0))), 3) if r is not None else 0.0,
         'consumo_meses': cons.get('meses') or [0.0] * MESES,
