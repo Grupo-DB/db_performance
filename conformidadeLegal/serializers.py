@@ -110,12 +110,17 @@ class VerificacaoSerializer(serializers.ModelSerializer):
         model = Verificacao
         fields = [
             'id', 'requisito', 'data', 'resultado', 'evidencia', 'observacao',
-            'verificado_por_nome', 'anexos', 'criado_em', 'herdada',
+            'verificado_por_nome', 'anexos', 'criado_em', 'herdada', 'editado_por_nome', 'editado_em',
         ]
-        read_only_fields = ['requisito', 'criado_em']
+        read_only_fields = ['requisito', 'criado_em', 'editado_em']
+
+    editado_por_nome = serializers.SerializerMethodField()
 
     def get_verificado_por_nome(self, obj):
         return nome_usuario(obj.verificado_por)
+
+    def get_editado_por_nome(self, obj):
+        return nome_usuario(obj.editado_por) if obj.editado_por_id else None
 
     def get_herdada(self, obj):
         return obj.herdada_de_id is not None

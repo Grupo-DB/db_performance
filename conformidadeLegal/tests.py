@@ -105,6 +105,44 @@ class ConformidadeLegalTests(APITestCase):
             self.client.delete(f'/conformidadeLegal/verificacoes/{x.verificacao_id}/')
         self.assertFalse(os.path.exists(caminho))
 
+    def test_editar_verificacao_inclui_e_tira_anexos(self):
+        import os
+        a, b = self._requisito(), self._requisito()
+        foto = SimpleUploadedFile('placa.jpg', b'jpeg1', content_type='image/jpeg')
+        r = self.client.post('/conformidadeLegal/requisitos/verificar-lote/', {
+            'ids': [a.id, b.id], 'resultado': 'ATENDIDO', 'data': '2026-10-01', 'arquivos': [foto]}, format='multipart')
+        self.assertEqual(r.status_code, 201, r.data)
+        vcl = a.verificacoes.get()
+        compartilhado = vcl.anexos.get()
+        caminho = compartilhado.arquivo.path
+        url = f'/conformidadeLegal/verificacoes/{vcl.id}/'
+
+        mais = [SimpleUploadedFile(f'foto{i}.jpg', b'x' * i, content_type='image/jpeg') for i in (1, 2)]
+        with self.captureOnCommitCallbacks(execute=True):
+            r = self.client.patch(url, {'evidencia': 'Cancelas com tag e placas.', 'data': '2026-11-01', 'arquivos': mais,
+                                        'remover_anexos': [compartilhado.id]}, format='multipart')
+        self.assertEqual(r.status_code, 200, r.data)
+        v = r.data['verificacao']
+        self.assertEqual(sorted(x['nome'] for x in v['anexos']), ['foto1.jpg', 'foto2.jpg'])
+        self.assertEqual((v['evidencia'], v['data'], v['resultado']), ('Cancelas com tag e placas.', '2026-11-01', 'ATENDIDO'))
+        self.assertTrue(v['editado_por_nome'])
+        self.assertTrue(os.path.exists(caminho))                  # a verificação do outro requisito ainda usa a foto
+        a.refresh_from_db()
+        self.assertEqual(a.proxima_verificacao, date(2027, 5, 1))  # recalculada pela data nova
+
+        # Mudar para não atendido exige plano (igual ao registrar); com plano, passa.
+        self.assertEqual(self.client.patch(url, {'resultado': 'NAO_ATENDIDO'}, format='multipart').status_code, 400)
+        r = self.client.patch(url, {'resultado': 'NAO_ATENDIDO', 'plano_descricao': 'Trocar as placas.'}, format='multipart')
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertTrue(r.data['plano'])
+        a.refresh_from_db()
+        self.assertEqual(a.situacao, 'NAO_ATENDIDO')
+        # Anexo de outra verificação não sai por aqui; data futura é recusada.
+        outro = b.verificacoes.get().anexos.get()
+        self.assertEqual(self.client.patch(url, {'remover_anexos': [outro.id]}, format='multipart').status_code, 400)
+        futuro = (date.today() + timedelta(days=2)).isoformat()
+        self.assertEqual(self.client.patch(url, {'data': futuro}, format='multipart').status_code, 400)
+
     def test_verificacao_em_lote_regras(self):
         a, b = self._requisito(), self._requisito()
         em_analise = self._requisito(aplicabilidade='EM_ANALISE')

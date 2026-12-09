@@ -236,6 +236,9 @@ class Verificacao(models.Model):
     # Pedro): mantém data, resultado, evidência e anexos da original e fica marcada como herdada.
     herdada_de = models.ForeignKey('self', null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
     criado_em = models.DateTimeField(auto_now_add=True)
+    # 09/12/2026: a verificação passou a ser editável (mais fotos depois, texto corrigido); fica a marca de quem mexeu.
+    editado_por = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+    editado_em = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ['-data', '-id']

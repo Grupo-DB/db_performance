@@ -844,17 +844,69 @@ class RequisitoViewSet(viewsets.ModelViewSet):
 
 class VerificacaoViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.DestroyModelMixin,
                          viewsets.GenericViewSet):
-    """Histórico. Criar é pelo `requisitos/{id}/verificar/`; editar não existe —
-    VCL errada se apaga e registra de novo, para a trilha ficar honesta."""
+    """Histórico. Criar é pelo `requisitos/{id}/verificar/`. Desde 09/12/2026 dá para editar (PATCH multipart:
+    resultado, data, evidencia, observacao, `arquivos` novos, `remover_anexos` ids) — fica editado_por/editado_em."""
 
     permission_classes = [IsConformidade]
     serializer_class = VerificacaoSerializer
 
     def get_queryset(self):
-        qs = Verificacao.objects.select_related('verificado_por__colaborador').prefetch_related('anexos')
+        qs = Verificacao.objects.select_related('verificado_por__colaborador', 'editado_por__colaborador').prefetch_related('anexos')
         if self.request.query_params.get('requisito'):
             qs = qs.filter(requisito=self.request.query_params['requisito'])
         return qs
+
+    def partial_update(self, request, *args, **kwargs):
+        vcl = self.get_object()
+        req = vcl.requisito
+        d = request.data
+        resultado, data_vcl = _validar_vcl({'resultado': d.get('resultado') or vcl.resultado,
+                                            'data': d.get('data') or vcl.data.isoformat()})
+        if resultado != 'ATENDIDO' and not (d.get('plano_descricao') or '').strip() \
+                and not req.planos.filter(PLANO_ABERTO).exists():
+            raise ValidationError({'plano_descricao': 'Descreva o plano de ação para o que não foi atendido.'})
+        bruto = d.getlist('remover_anexos') if hasattr(d, 'getlist') else (d.get('remover_anexos') or [])
+        if isinstance(bruto, str):
+            bruto = bruto.split(',')
+        try:
+            remover = {int(i) for i in bruto if str(i).strip()}
+        except (TypeError, ValueError):
+            raise ValidationError({'remover_anexos': 'Anexo inválido.'})
+        if remover and vcl.anexos.filter(pk__in=remover).count() != len(remover):
+            raise ValidationError({'remover_anexos': 'Algum anexo não é desta verificação.'})
+
+        plano = None
+        with transaction.atomic():
+            vcl.resultado, vcl.data = resultado, data_vcl
+            if 'evidencia' in d:
+                vcl.evidencia = d.get('evidencia') or ''
+            if 'observacao' in d:
+                vcl.observacao = d.get('observacao') or ''
+            vcl.editado_por, vcl.editado_em = request.user, timezone.now()
+            vcl.save()
+            saem = list(vcl.anexos.filter(pk__in=remover))
+            for a in saem:
+                a.delete()
+            for f in request.FILES.getlist('arquivos'):
+                EvidenciaAnexo.objects.create(verificacao=vcl, arquivo=f, nome=f.name)
+            if (d.get('plano_descricao') or '').strip():
+                plano = _abrir_plano(req, vcl, d, request.user)
+                if d.get('coluna_id'):
+                    _criar_tarefa_kanban(plano, d['coluna_id'], request.user)
+            # Arquivo compartilhado (lote/renovação apontam para o mesmo caminho) só sai do disco sem ninguém usando.
+            transaction.on_commit(lambda: [a.arquivo.delete(save=False) for a in saem
+                                           if not EvidenciaAnexo.objects.filter(arquivo=a.arquivo.name).exists()])
+        req.recalcular_situacao()
+        ctx = {'request': request}
+        vcl = self.get_queryset().get(pk=vcl.pk)
+        return Response({
+            'requisito': RequisitoSerializer(
+                Requisito.objects.select_related('norma', 'responsavel__colaborador', 'unidade').prefetch_related('terceiros')
+                .annotate(planos_abertos=Count('planos', filter=Q(planos__concluido_em__isnull=True) & (
+                    Q(planos__tarefa__isnull=True) | Q(planos__tarefa__concluido_em__isnull=True)))).get(pk=req.pk), context=ctx).data,
+            'verificacao': VerificacaoSerializer(vcl, context=ctx).data,
+            'plano': PlanoAcaoSerializer(plano, context=ctx).data if plano else None,
+        })
 
     def perform_destroy(self, instance):
         req = instance.requisito
