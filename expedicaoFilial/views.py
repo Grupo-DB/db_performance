@@ -19,6 +19,7 @@ from . import erp_filial, regras, sincronizacao
 from .models import (FILIAL_MPA, AnotacaoMatriz, AvisoReajuste, CapacidadeCarregamento, CargaAvulsa, ConfigFilial,
                      FormaEntrega, FreteCidade, InfoEntregaCliente, ItemProgramacao, MovimentoEstoque, Motorista,
                      NotaIgnorada, PrecoTabela, ProdutoFilial, Programacao, Reajuste, nome_usuario)
+from .serializers import fotos_dos_produtos
 from .serializers import (AnotacaoMatrizSerializer, AvisoReajusteSerializer, CargaAvulsaSerializer,
                           ConfigFilialSerializer, FormaEntregaSerializer, FreteCidadeSerializer,
                           InfoEntregaClienteSerializer, MovimentoEstoqueSerializer, MotoristaSerializer,
@@ -172,6 +173,32 @@ class ProdutoFilialViewSet(_CadastroFilial):
         filial = instance.filial
         instance.delete()
         sincronizacao.remapear_itens(filial)
+
+    @action(detail=True, methods=['post', 'delete'], url_path='imagem')
+    def imagem(self, request, pk=None):
+        """POST multipart `arquivo` (foto do produto, vira miniatura ≤ 800 px); DELETE tira. Só o gestor (GestorEscreve)."""
+        produto = self.get_object()
+        antiga = produto.imagem.name if produto.imagem else ''
+        if request.method == 'DELETE':
+            produto.imagem = ''
+        else:
+            arq = request.FILES.get('arquivo')
+            if not arq:
+                raise ValidationError({'arquivo': 'Escolha uma imagem.'})
+            if arq.size > 15 * 1024 * 1024:
+                raise ValidationError({'arquivo': 'Imagem acima de 15 MB.'})
+            try:
+                conteudo, ext = regras.miniatura_produto(arq.read())
+            except Exception:
+                raise ValidationError({'arquivo': 'Não consegui abrir a imagem (use JPG, PNG ou WEBP).'})
+            from django.core.files.base import ContentFile
+            import uuid
+            produto.imagem.save(f'{produto.filial}-{produto.pk}-{uuid.uuid4().hex[:8]}.{ext}', ContentFile(conteudo), save=False)
+        produto.save(update_fields=['imagem'])
+        if antiga and antiga != (produto.imagem.name if produto.imagem else ''):
+            from django.core.files.storage import default_storage
+            default_storage.delete(antiga)
+        return Response(ProdutoFilialSerializer(produto, context=self.get_serializer_context()).data)
 
     @action(detail=False, methods=['get'], url_path='nomes-sga')
     def nomes_sga(self, request):
@@ -667,6 +694,10 @@ class EstoqueView(APIView):
         movimentos = list(MovimentoEstoque.objects.filter(filial=filial))
         progs = _carregar_progs(Programacao.objects.filter(filial=filial, cancelado=False))
         linhas = regras.estoque(produtos, config, movimentos, progs, demanda, sga, semana=semana)
+        fotos = fotos_dos_produtos(produtos)
+        for l in linhas:
+            f = fotos.get(l['produto']) or {}
+            l['imagem'], l['miniatura'], l['imagem_origem'] = f.get('imagem'), f.get('miniatura'), f.get('origem')
         resumo = {
             'abaixo_minimo': sum(1 for l in linhas if l['situacao'] == 'ABAIXO DO MÍNIMO'),
             'acima_maximo': sum(1 for l in linhas if l['situacao'] == 'ACIMA DO MÁXIMO'),

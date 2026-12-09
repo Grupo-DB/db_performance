@@ -14,6 +14,7 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from . import regras, sincronizacao
+from .serializers import fotos_dos_produtos
 from .models import (AvisoReajuste, CapacidadeCarregamento, CargaAvulsa, ConfigFilial, FormaEntrega, FreteCidade,
                      InfoEntregaCliente, ItemProgramacao, MovimentoEstoque, Motorista, PrecoTabela, ProdutoFilial,
                      Programacao, Reajuste, nome_usuario)
@@ -141,6 +142,22 @@ class RegrasTest(Base):
         self.assertEqual(m['diferenca_sga'], 80)
         dia24 = next(d for d in m['dias'] if d['data'] == '2026-11-24')
         self.assertEqual((dia24['venda'], dia24['transf']), (80, 800))
+
+    def test_agenda_com_pedidos_do_sga(self):
+        self.prog(10, [(self.multiplo, 300)], data_pedido=date(2026, 11, 24))                       # entrou terça, sem previsão
+        self.prog(11, [(self.multiplo, 200)], data_pedido=date(2026, 11, 24), forma=self.munck,
+                  data_prevista=date(2026, 11, 26))                                                     # programado quinta
+        self.prog(12, [(self.multiplo, 50)], data_pedido=date(2026, 11, 25), forma=self.munck,
+                  data_prevista=date(2026, 11, 25), data_saida=date(2026, 11, 25))                      # já saiu
+        self.prog(13, [(self.multiplo, 999)], data_pedido=date(2026, 11, 24), cancelado=True)
+        progs = list(Programacao.objects.prefetch_related('itens'))
+        m = regras.estoque([self.multiplo], self.config, [], progs, {}, None, hoje=date(2026, 11, 30), semana=date(2026, 11, 23))[0]
+        dias = {d['data']: d for d in m['dias']}
+        self.assertEqual((dias['2026-11-24']['pedidos'], dias['2026-11-24']['pedidos_n']), (500, 2))
+        self.assertEqual((dias['2026-11-25']['pedidos'], dias['2026-11-25']['venda']), (50, 50))
+        self.assertEqual(dias['2026-11-26']['programado'], 200)
+        self.assertEqual([x['pedido'] for x in m['pedidos_abertos']], [11, 10])   # programado primeiro, sem previsão depois
+        self.assertEqual(m['pedidos_abertos'][1]['status'], 'ABERTO')
 
     def test_frete_igual_planilha(self):
         # Arroio do Sal: D=2257,59 F=188,13 E=161,26 | J=1424,74 K=94,98 L=104,48 M=130,60
@@ -311,6 +328,49 @@ class ApiTest(Base):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(len(r.data['avisos']), 2)
         self.assertIsNone(r.data['linhas'][0]['saldo_sga'])
+
+    def test_imagem_do_produto(self):
+        import io, shutil, tempfile
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.test import override_settings
+        pasta = tempfile.mkdtemp()
+        try:
+            with override_settings(MEDIA_ROOT=pasta):
+                buf = io.BytesIO()
+                Image.new('RGB', (2000, 1000), (200, 10, 10)).save(buf, 'JPEG')
+                url = f'/expedicaoFilial/produtos/{self.multiplo.pk}/imagem/'
+                foto = lambda: SimpleUploadedFile('saco.jpg', buf.getvalue(), content_type='image/jpeg')
+                self.assertEqual(self.c.post(url, {'arquivo': foto()}, format='multipart').status_code, 403)  # operador não
+                g = APIClient()
+                g.force_authenticate(self.gestor)
+                r = g.post(url, {'arquivo': foto()}, format='multipart')
+                self.assertEqual(r.status_code, 200, r.data)
+                self.assertTrue(r.data['imagem_url'].endswith('.jpg'))
+                self.multiplo.refresh_from_db()
+                self.assertEqual(Image.open(self.multiplo.imagem.path).size, (800, 400))
+                bad = SimpleUploadedFile('x.jpg', b'nada', content_type='image/jpeg')
+                self.assertEqual(g.post(url, {'arquivo': bad}, format='multipart').status_code, 400)
+                with mock.patch('expedicaoFilial.erp_filial.vendas_por_dia', return_value=[]), \
+                     mock.patch('expedicaoFilial.erp_filial.estoque_sga', return_value={}):
+                    linha = next(l for l in self.c.get('/expedicaoFilial/estoque/').data['linhas'] if l['produto'] == self.multiplo.pk)
+                self.assertEqual((linha['imagem'], linha['imagem_origem']), (r.data['imagem_url'], 'filial'))
+                self.assertTrue(linha['imagem'].startswith('/media/expedicao_filial/produtos/'))
+                caminho = self.multiplo.imagem.path
+                self.assertEqual(g.delete(url).status_code, 200)
+                import os
+                self.assertFalse(os.path.exists(caminho))
+        finally:
+            shutil.rmtree(pasta, ignore_errors=True)
+
+    def test_foto_do_catalogo_do_comercial(self):
+        from pedidosVenda.models import FotoProduto
+        FotoProduto.objects.create(codigos=[24222], descricao='Múltiplo uso', imagem='pedidosVenda/produtos/a.jpg',
+                                   miniatura='pedidosVenda/produtos/a_mini.jpg')
+        f = fotos_dos_produtos([self.multiplo, self.grossa])
+        self.assertEqual(f[self.multiplo.pk], {'imagem': '/media/pedidosVenda/produtos/a.jpg',
+                                               'miniatura': '/media/pedidosVenda/produtos/a_mini.jpg', 'origem': 'comercial'})
+        self.assertNotIn(self.grossa.pk, f)
 
     def test_codigo_repetido_em_dois_produtos(self):
         g = APIClient()

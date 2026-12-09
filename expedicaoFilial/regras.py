@@ -293,14 +293,22 @@ def estoque(produtos, config, movimentos, progs, demanda_por_produto: dict, sga:
     agendado = defaultdict(float)
     sem_previsao = defaultdict(float)
     dia_venda = defaultdict(lambda: defaultdict(float))
+    # 09/12/2026: pedidos do SGA na agenda — entrada do pedido (PEDDATA; o SGA não tem previsão de entrega preenchida),
+    # o que está programado para o dia e a lista dos pedidos em aberto do produto.
+    dia_pedido = defaultdict(lambda: defaultdict(float))
+    dia_pedido_n = defaultdict(lambda: defaultdict(set))
+    dia_prog = defaultdict(lambda: defaultdict(float))
+    abertos = defaultdict(list)
     for p in progs:
         st = status(p)
         if st == CANCELADO:
             continue
+        por_produto = defaultdict(float)
         for i in p.itens.all():
             if i.produto_id is None:
                 continue
             q = f(i.quantidade)
+            por_produto[i.produto_id] += q
             if st in (ENTREGUE, RETIROU):
                 if conta(p.data_saida):
                     saidas[i.produto_id] += q
@@ -308,8 +316,21 @@ def estoque(produtos, config, movimentos, progs, demanda_por_produto: dict, sga:
                     dia_venda[i.produto_id][p.data_saida] += q
             elif st == AGENDADO:
                 agendado[i.produto_id] += q
+                if p.data_prevista in dias_semana:
+                    dia_prog[i.produto_id][p.data_prevista] += q
             else:
                 sem_previsao[i.produto_id] += q
+        for prod, q in por_produto.items():
+            if p.data_pedido in dias_semana:
+                dia_pedido[prod][p.data_pedido] += q
+                dia_pedido_n[prod][p.data_pedido].add(p.pk)
+            if st in (ABERTO, AGENDADO):
+                abertos[prod].append({
+                    'id': p.pk, 'pedido': p.pedido_sga, 'data': p.data_pedido.isoformat() if p.data_pedido else None,
+                    'cliente': p.cliente, 'cidade': p.cidade, 'quantidade': round(q, 2), 'status': st,
+                    'data_prevista': p.data_prevista.isoformat() if p.data_prevista else None,
+                    'faturado_sga': bool(p.pedido_sga) and not p.sga_saldo,
+                })
 
     semanas_decorridas = max(1.0, ((hoje - inicio).days / 7) if inicio else 1.0)
     linhas = []
@@ -360,10 +381,31 @@ def estoque(produtos, config, movimentos, progs, demanda_por_produto: dict, sga:
             'media_semanal_demanda': dem.get('media_semanal'),
             'saldo_sga': saldo_sga,
             'diferenca_sga': None if saldo_sga is None else round(fisico - saldo_sga, 2),
-            'dias': [{'data': d.isoformat(), 'venda': round(dia_venda[p.pk][d], 2), 'transf': round(dia_transf[p.pk][d], 2)}
+            'dias': [{'data': d.isoformat(), 'venda': round(dia_venda[p.pk][d], 2), 'transf': round(dia_transf[p.pk][d], 2),
+                      'pedidos': round(dia_pedido[p.pk][d], 2), 'pedidos_n': len(dia_pedido_n[p.pk][d]),
+                      'programado': round(dia_prog[p.pk][d], 2)}
                      for d in dias_semana],
+            # Programados primeiro (pela data), depois os sem previsão do mais antigo ao mais novo.
+            'pedidos_abertos': sorted(abertos[p.pk], key=lambda x: (x['data_prevista'] is None, x['data_prevista'] or '',
+                                                                   x['data'] or '', x['pedido'] or 0)),
         })
     return linhas
+
+
+def miniatura_produto(conteudo: bytes, lado: int = 800) -> tuple[bytes, str]:
+    """Foto do produto reduzida (≤ `lado` px), girada pelo EXIF. PNG/WEBP com transparência ficam PNG; o resto JPEG."""
+    import io
+    from PIL import Image, ImageOps
+
+    img = Image.open(io.BytesIO(conteudo))
+    img = ImageOps.exif_transpose(img)
+    img.thumbnail((lado, lado))
+    saida = io.BytesIO()
+    if img.mode in ('RGBA', 'LA', 'P') and ('transparency' in img.info or img.mode != 'P'):
+        img.convert('RGBA').save(saida, 'PNG', optimize=True)
+        return saida.getvalue(), 'png'
+    img.convert('RGB').save(saida, 'JPEG', quality=85, optimize=True)
+    return saida.getvalue(), 'jpg'
 
 
 # ── Fretes ──────────────────────────────────────────────────────────────────

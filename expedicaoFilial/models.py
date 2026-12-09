@@ -96,6 +96,8 @@ class ProdutoFilial(models.Model):
     ordem = models.PositiveIntegerField(default=0)
     ativo = models.BooleanField(default=True)
     observacao = models.CharField(max_length=255, blank=True, default='')
+    # 09/12/2026: o SGA não tem foto destes produtos (ESTOQUEFOTO vazio nos 37); a filial envia. Miniatura ≤ 800 px.
+    imagem = models.ImageField(upload_to='expedicao_filial/produtos/', blank=True, default='')
 
     class Meta:
         ordering = ['filial', 'ordem', 'nome']

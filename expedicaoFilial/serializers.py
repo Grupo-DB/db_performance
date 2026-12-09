@@ -21,12 +21,49 @@ class ConfigFilialSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError('Informe os códigos dos vendedores (números).')
 
 
+def url_imagem(produto, request=None):
+    """Caminho RELATIVO (/media/…): atrás do nginx o Django não sabe o domínio (montaria http://localhost). O front prefixa."""
+    return f'/media/{produto.imagem.name}' if produto.imagem else None
+
+
+def fotos_dos_produtos(produtos) -> dict[int, dict]:
+    """Foto de cada produto da filial: a enviada aqui; senão a do catálogo do Comercial (pedidosVenda.FotoProduto) por
+    código do SGA — 34 dos 37 produtos da MPA já têm lá (09/12/2026)."""
+    from pedidosVenda.models import FotoProduto
+
+    por_codigo = {}
+    for f in FotoProduto.objects.all():
+        for c in f.codigos or []:
+            try:
+                por_codigo[int(c)] = f
+            except (TypeError, ValueError):
+                continue
+    out = {}
+    for p in produtos:
+        if p.imagem:
+            u = url_imagem(p)
+            out[p.pk] = {'imagem': u, 'miniatura': u, 'origem': 'filial'}
+            continue
+        for c in p.codigos or []:
+            f = por_codigo.get(int(c['cod'] if isinstance(c, dict) else c))
+            if f and f.imagem:
+                out[p.pk] = {'imagem': f'/media/{f.imagem.name}',
+                             'miniatura': f'/media/{(f.miniatura or f.imagem).name}', 'origem': 'comercial'}
+                break
+    return out
+
+
 class ProdutoFilialSerializer(serializers.ModelSerializer):
     class Meta:
         model = ProdutoFilial
         fields = ['id', 'filial', 'nome', 'codigos', 'peso_kg', 'un_palete', 'saldo_inicial', 'minimo', 'maximo',
-                  'ordem', 'ativo', 'observacao']
+                  'ordem', 'ativo', 'observacao', 'imagem_url']
         read_only_fields = ['filial']
+
+    imagem_url = serializers.SerializerMethodField()
+
+    def get_imagem_url(self, obj):
+        return url_imagem(obj, self.context.get('request'))
 
     def validate_nome(self, valor):
         return (valor or '').strip().upper()
