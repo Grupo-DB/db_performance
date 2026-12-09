@@ -250,3 +250,76 @@ class CoberturaDoGrupoTests(SimpleTestCase):
     def test_lista_toda(self):
         g = ic.somar_conjunto([self.it('', 30, 1), self.it('A', 0, 1, sit='sem_estoque')], 30, None)
         self.assertEqual((g['cobertura_dias'], g['situacao'], g['alertas'], g['itens']), (15.0, 'atencao', 1, 2))
+
+
+class GrupoDoSgaTests(TestCase):
+    """09/12: a lista acompanha grupos do SGA — item ativo novo entra sozinho, com o selo "Novo"."""
+
+    def setUp(self):
+        df = a.preparar_itens(pd.DataFrame([
+            item(1, 12, 5, 0),     # já na lista
+            item(2, 11, 0, 0),     # morto: sem saldo, sem consumo, sem compra
+            item(3, 11, 0, 0),     # sem saldo, mas em compra
+            item(5, 12, 3, 0),     # tirado à mão
+            item(6, 12, 1, 0),     # novo, mesmo grupo do item 1
+        ]), GRUPOS)
+        a.juntar_compras(df, {3: [{'etapa': 'ordem', 'etapa_rotulo': 'Ordem', 'ordem': 1, 'requisicao': 1,
+                                   'detalhe': '', 'quantidade': 1.0}]})
+        self.df, self.pai = df, a.arvore(GRUPOS)[2]
+        self.lista = ListaCritica.objects.create(nome='Ferramentas', grupos_sga=[{'codigo': 10, 'nome': 'FERRAMENTAS'}],
+                                                 codigos_fora=[5])
+        ItemCritico.objects.create(lista=self.lista, codigo=1, secao='Chaves')
+
+    def test_entra_so_item_ativo_que_falta(self):
+        self.assertEqual(ic.sincronizar(self.lista, self.df, self.pai), 2)
+        novos = {i.codigo: i for i in self.lista.itens.filter(origem='grupo')}
+        self.assertEqual(set(novos), {3, 6})
+        self.assertEqual(novos[6].secao, 'Chaves')          # mesma seção dos itens do grupo 12
+        self.assertEqual(novos[3].secao, '')                 # grupo 11 não tem item na lista
+        self.assertTrue(ic._novo(novos[6]))
+        self.assertEqual(ic.sincronizar(self.lista, self.df, self.pai), 0)
+
+    def test_carga_inicial_sem_selo(self):
+        ic.sincronizar(self.lista, self.df, self.pai, inicial=True)
+        self.assertFalse(any(ic._novo(i) for i in self.lista.itens.all()))
+
+    def test_montar_marca_novo(self):
+        ic.sincronizar(self.lista, self.df, self.pai)
+        a.juntar_fotos(self.df, set())
+        d = ic.montar([self.lista], {0: self.df}, {}, HOJE)['listas'][0]
+        itens = {i['codigo']: i for i in d['itens']}
+        self.assertEqual((itens[1]['novo'], itens[6]['novo'], itens[6]['origem']), (False, True, 'grupo'))
+        self.assertEqual(d['resumo']['novos'], 2)
+
+    def test_arvore_so_com_ativos(self):
+        arv = {g['codigo']: g for g in ic.arvore_grupos(self.df, GRUPOS)}
+        self.assertEqual(arv[10]['ativos'], 4)               # 1, 3, 5, 6 (o 2 é morto)
+        self.assertEqual(arv[12]['caminho'], 'FERRAMENTAS › MANUAIS › CHAVES')
+        self.assertNotIn(30, arv)
+
+    def test_api_tirar_incluir_e_escolher_grupo(self):
+        g = User.objects.create_user('g')
+        g.groups.add(Group.objects.create(name='comprasGestor'))
+        c = APIClient()
+        c.force_authenticate(g)
+        um = self.lista.itens.get(codigo=1)
+        self.assertEqual(c.delete(f'/catalogos/erp/almoxarifado/criticos/itens/{um.pk}/').status_code, 204)
+        self.lista.refresh_from_db()
+        self.assertEqual(self.lista.codigos_fora, [1, 5])
+        r = c.post('/catalogos/erp/almoxarifado/criticos/itens/', {'lista': self.lista.pk, 'codigo': 5}, format='json')
+        self.assertEqual(r.status_code, 201)
+        self.lista.refresh_from_db()
+        self.assertEqual(self.lista.codigos_fora, [1])
+        self.assertTrue(ic._novo(self.lista.itens.get(codigo=5)))
+
+        nova = ListaCritica.objects.create(nome='Chaves')
+        with mock.patch.object(a, '_preparado', return_value=(self.df, {'grupos': GRUPOS}, {})):
+            r = c.patch(f'/catalogos/erp/almoxarifado/criticos/listas/{nova.pk}/', {'grupos_sga': [12]}, format='json')
+            self.assertEqual((r.status_code, r.data['entraram']), (200, 3))   # 1, 5, 6
+            self.assertEqual(r.data['grupos_sga'], [{'codigo': 12, 'nome': 'CHAVES'}])
+            self.assertFalse(any(ic._novo(i) for i in nova.itens.all()))
+            r = c.patch(f'/catalogos/erp/almoxarifado/criticos/listas/{nova.pk}/', {'grupos_sga': [999]}, format='json')
+            self.assertEqual(r.status_code, 400)
+            r = c.get('/catalogos/erp/almoxarifado/criticos/grupos/?filial=0')
+            self.assertEqual(r.status_code, 200)
+            self.assertIn(10, [x['codigo'] for x in r.data['grupos']])

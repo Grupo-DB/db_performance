@@ -1373,9 +1373,17 @@ def almoxarifado_criticos_itens(request):
         return Response({'erro': 'Informe a lista e o código do item.'}, status=status.HTTP_400_BAD_REQUEST)
     if lista.itens.filter(codigo=codigo).exists():
         return Response({'erro': f'O item {codigo} já está em {lista.nome}.'}, status=status.HTTP_400_BAD_REQUEST)
+    from datetime import timedelta
+    from django.utils import timezone
+    from .itens_criticos import DIAS_NOVO
+
     ultimo = lista.itens.order_by('-ordem').values_list('ordem', flat=True).first() or 0
     it = ItemCritico.objects.create(lista=lista, codigo=codigo, secao=str(request.data.get('secao') or '')[:60].strip(),
-                                    ordem=ultimo + 1, incluido_por=request.user)
+                                    ordem=ultimo + 1, incluido_por=request.user, origem='manual',
+                                    novo_ate=timezone.now() + timedelta(days=DIAS_NOVO))
+    if codigo in (lista.codigos_fora or []):
+        lista.codigos_fora = [c for c in lista.codigos_fora if c != codigo]
+        lista.save(update_fields=['codigos_fora'])
     return Response(_criticos_item_dict(it), status=status.HTTP_201_CREATED)
 
 
@@ -1393,6 +1401,11 @@ def almoxarifado_criticos_item(request, pk):
     if erro:
         return erro
     if request.method == 'DELETE':
+        lista = it.lista
+        if lista.grupos_sga and it.codigo not in (lista.codigos_fora or []):
+            # Tirado à mão: não volta sozinho pelo grupo do SGA.
+            lista.codigos_fora = sorted([*(lista.codigos_fora or []), it.codigo])
+            lista.save(update_fields=['codigos_fora'])
         it.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
     if 'observacao' in request.data:
@@ -1510,8 +1523,54 @@ def almoxarifado_criticos_lista(request, pk):
     msg = _criticos_lista_campos(request.data, lista)
     if msg:
         return Response({'erro': msg}, status=status.HTTP_400_BAD_REQUEST)
-    lista.save()
-    return Response(itens_criticos.lista_dict(lista))
+    if 'codigos_fora' in request.data:
+        # Só para "deixar voltar" (esvaziar ou tirar alguns): não aceita código que não estava lá.
+        manter = {int(c) for c in (request.data.get('codigos_fora') or []) if str(c).isdigit()}
+        lista.codigos_fora = [c for c in (lista.codigos_fora or []) if c in manter]
+    entraram = 0
+    if 'grupos_sga' in request.data:
+        bruto = request.data.get('grupos_sga') or []
+        try:
+            cods = list(dict.fromkeys(int(g.get('codigo') if isinstance(g, dict) else g) for g in bruto))
+        except (TypeError, ValueError, AttributeError):
+            return Response({'erro': 'grupos_sga inválido.'}, status=status.HTTP_400_BAD_REQUEST)
+        antes = set(itens_criticos.codigos_grupos(lista))
+        try:
+            from . import almoxarifado as ax
+            df, erp, _ = ax._preparado(lista.filial)
+            nome, _, pai = ax.arvore(erp['grupos'])
+        except Exception as exc:
+            logger.exception('itens críticos: grupos do SGA')
+            return Response({'erro': f'Falha na consulta ao SGA: {exc}'}, status=status.HTTP_502_BAD_GATEWAY)
+        desconhecidos = [c for c in cods if c not in nome]
+        if desconhecidos:
+            return Response({'erro': f'Grupo {desconhecidos[0]} não existe no SGA.'}, status=status.HTTP_400_BAD_REQUEST)
+        lista.grupos_sga = [{'codigo': c, 'nome': nome[c]} for c in cods]
+        lista.save()
+        # Grupo recém-escolhido: a carga dele é a base da lista, sem selo "Novo".
+        entraram = itens_criticos.sincronizar(lista, df, pai, grupos=[c for c in cods if c not in antes], inicial=True)
+    else:
+        lista.save()
+    return Response({**itens_criticos.lista_dict(lista), 'entraram': entraram})
+
+
+@api_view(['GET'])
+def almoxarifado_criticos_grupos(request):
+    """Grupos do SGA com item ativo, para a lista acompanhar (?filial)."""
+    from . import itens_criticos
+
+    erro = _almox_acesso(request, editar=True)
+    if erro:
+        return erro
+    try:
+        filial = int(request.query_params.get('filial') or 0)
+    except (TypeError, ValueError):
+        filial = 0
+    try:
+        return Response({'grupos': itens_criticos.grupos_disponiveis(filial)})
+    except Exception as exc:
+        logger.exception('itens críticos: grupos do SGA')
+        return Response({'erro': f'Falha na consulta ao SGA: {exc}'}, status=status.HTTP_502_BAD_GATEWAY)
 
 
 @api_view(['GET'])

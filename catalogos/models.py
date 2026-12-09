@@ -680,6 +680,10 @@ class ListaCritica(models.Model):
     # 09/12/2026: prazos por seção {"Big Bag": {"atencao_dias": 45, "excesso_dias": 120}}; chave ausente herda da lista,
     # excesso_dias 0 = sem aviso de excesso na seção.
     regras_secao = models.JSONField(default=dict, blank=True)
+    # 09/12/2026: grupos do SGA que a lista acompanha [{"codigo": 12, "nome": "LUBRIFICANTES"}] (subgrupos incluídos):
+    # item ativo novo no grupo entra sozinho. `codigos_fora` = tirados da lista à mão (não voltam pelo grupo).
+    grupos_sga = models.JSONField(default=list, blank=True)
+    codigos_fora = models.JSONField(default=list, blank=True)
     ordem = models.PositiveIntegerField(default=0)
     criado_em = models.DateTimeField(auto_now_add=True)
 
@@ -707,6 +711,10 @@ class ItemCritico(models.Model):
     ordem = models.PositiveIntegerField(default=0)
     incluido_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
     incluido_em = models.DateTimeField(auto_now_add=True)
+    # 09/12/2026: 'manual' (incluído na tela) ou 'grupo' (entrou sozinho pelo grupo do SGA); selo "Novo" até `novo_ate`
+    # (vazio = sem selo: itens de antes e a carga inicial de um grupo recém-escolhido).
+    origem = models.CharField(max_length=10, default='manual')
+    novo_ate = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name = 'Item crítico'

@@ -37,6 +37,7 @@ JANELAS = (15, 30, 60, 90)
 BASES = (30, 60, 90, 180, 365)
 MESES = 12
 SITUACOES = ('sem_estoque', 'atencao', 'ok', 'excesso', 'sem_consumo', 'sob_demanda')
+DIAS_NOVO = 30   # selo "Novo" no item que entrou na lista (à mão ou pelo grupo do SGA)
 
 
 def _n(v) -> float:
@@ -150,14 +151,25 @@ def montar_item(it, r, cons: dict | None, lista) -> dict:
         'regra': rg,
         'sugestao': round(sugestao, 3),
         'tem_foto': bool(getattr(r, 'TEM_FOTO', False)) if r is not None else False,
+        'origem': getattr(it, 'origem', 'manual') or 'manual',
+        'novo': _novo(it),
+        'incluido_em': it.incluido_em.isoformat() if getattr(it, 'incluido_em', None) else None,
+        'incluido_por': ins.nome_usuario(it.incluido_por) if getattr(it, 'incluido_por_id', None) else '',
         **compra,
     }
+
+
+def _novo(it) -> bool:
+    from django.utils import timezone
+    ate = getattr(it, 'novo_ate', None)
+    return bool(ate and ate > timezone.now())
 
 
 def lista_dict(lista) -> dict:
     return {'id': lista.id, 'nome': lista.nome, 'filial': lista.filial, 'icone': lista.icone,
             'base_dias': lista.base_dias, 'atencao_dias': lista.atencao_dias, 'excesso_dias': lista.excesso_dias,
-            'regras_secao': getattr(lista, 'regras_secao', None) or {}, 'ordem': lista.ordem}
+            'regras_secao': getattr(lista, 'regras_secao', None) or {}, 'ordem': lista.ordem,
+            'grupos_sga': getattr(lista, 'grupos_sga', None) or [], 'codigos_fora': getattr(lista, 'codigos_fora', None) or []}
 
 
 def contar(itens: list[dict]) -> dict:
@@ -168,7 +180,113 @@ def contar(itens: list[dict]) -> dict:
     c['em_compra'] = sum(1 for i in itens if i['compras'])
     c['alerta_sem_compra'] = sum(1 for i in itens if i['situacao'] in ('sem_estoque', 'atencao') and not i['compras'])
     c['valor'] = round(sum(i['valor'] for i in itens), 2)
+    c['novos'] = sum(1 for i in itens if i.get('novo'))
     return c
+
+
+# ── Lista alimentada por grupo do SGA (09/12/2026) ──────────────────────────────────────────────────────
+
+def _ativo(r) -> bool:
+    """Item vivo no SGA: tem saldo, saiu algo nos últimos 90 dias (consumo do almoxarifado) ou está em compra.
+    O cadastro do SGA guarda milhares de códigos mortos; esses não entram sozinhos."""
+    return _n(getattr(r, 'SALDO', 0)) > 0 or _n(getattr(r, 'CONSUMO', 0)) > 0 or bool(getattr(r, 'EM_COMPRA', False))
+
+
+def codigos_grupos(lista) -> list[int]:
+    return [int(g['codigo']) for g in (getattr(lista, 'grupos_sga', None) or []) if str(g.get('codigo', '')).lstrip('-').isdigit()]
+
+
+def candidatos(df: pd.DataFrame, pai: dict, grupos: list[int], ja: set[int], fora: set[int]) -> list[tuple[int, int]]:
+    """(código, GALM) dos itens ativos dos grupos (com os subgrupos) que ainda não estão na lista nem foram tirados."""
+    if df is None or df.empty or not grupos:
+        return []
+    filhos = ax.filhos_por_grupo(pai)
+    alvo = set()
+    for g in grupos:
+        alvo |= ax.descendentes(int(g), filhos)
+    out = []
+    for r in df[df.GALM.isin(alvo)].itertuples():
+        c = int(r.ESTQCOD)
+        if c not in ja and c not in fora and _ativo(r):
+            out.append((c, int(r.GALM)))
+    return sorted(out)
+
+
+def secao_sugerida(galm: int, existentes: list[tuple[int, str]], pai: dict) -> str:
+    """Seção do item novo: a mais usada pelos itens da lista do mesmo grupo do SGA; senão a do grupo-pai mais
+    próximo que tenha itens na lista; senão nenhuma. `existentes` = [(GALM, secao)] dos itens já na lista."""
+    atual, visto = galm, set()
+    while atual and atual not in visto:
+        visto.add(atual)
+        secoes = [s for g, s in existentes if g == atual and s]
+        if secoes:
+            return max(set(secoes), key=lambda x: (secoes.count(x), x))
+        p = pai.get(atual)
+        if not p or p == atual:
+            break
+        atual = p
+    return ''
+
+
+def sincronizar(lista, df: pd.DataFrame, pai: dict, grupos: list[int] | None = None, inicial: bool = False) -> int:
+    """Põe na lista os itens ativos dos grupos do SGA que faltam. `inicial` (grupo acabou de ser escolhido) = sem selo
+    "Novo": a carga do grupo é a base da lista, não novidade. Devolve quantos entraram."""
+    from django.utils import timezone
+    from .models import ItemCritico
+
+    grupos = codigos_grupos(lista) if grupos is None else grupos
+    if not grupos or df is None:
+        return 0
+    atuais = list(lista.itens.values_list('codigo', 'secao', 'ordem'))
+    fora = {int(c) for c in (getattr(lista, 'codigos_fora', None) or []) if str(c).isdigit()}
+    novos = candidatos(df, pai, grupos, {c for c, _, _ in atuais}, fora)
+    if not novos:
+        return 0
+    galm_de = {int(c): int(g) for c, g in zip(df.ESTQCOD, df.GALM)}
+    existentes = [(galm_de.get(c, 0), s) for c, s, _ in atuais]
+    ordem = max([o for _, _, o in atuais] or [0])
+    ate = None if inicial else timezone.now() + timedelta(days=DIAS_NOVO)
+    objs = []
+    for i, (cod, galm) in enumerate(novos, start=1):
+        objs.append(ItemCritico(lista=lista, codigo=cod, secao=secao_sugerida(galm, existentes, pai)[:60],
+                                ordem=ordem + i, origem='grupo', novo_ate=ate))
+    # Dois carregamentos ao mesmo tempo: o unique (lista, codigo) segura a duplicata.
+    ItemCritico.objects.bulk_create(objs, ignore_conflicts=True)
+    logger.info('itens críticos: %s itens entraram em %s pelo grupo do SGA', len(objs), lista)
+    return len(objs)
+
+
+def arvore_grupos(df: pd.DataFrame, grupos: pd.DataFrame) -> list[dict]:
+    """Grupos do SGA para escolher na lista: só os que têm item ativo (no próprio grupo ou abaixo), em ordem de árvore."""
+    nome, _, pai = ax.arvore(grupos)
+    ativos_por = {}
+    for r in df.itertuples():
+        if _ativo(r):
+            ativos_por[int(r.GALM)] = ativos_por.get(int(r.GALM), 0) + 1
+    filhos = ax.filhos_por_grupo(pai)
+    total = {g: sum(ativos_por.get(d, 0) for d in ax.descendentes(g, filhos)) for g in nome}
+
+    def caminho(g):
+        partes, atual, visto = [], g, set()
+        while atual and atual not in visto and atual in nome:
+            visto.add(atual)
+            partes.append(nome[atual])
+            p = pai.get(atual)
+            atual = p if p and p != atual else None
+        return list(reversed(partes))
+
+    out = []
+    for g in nome:
+        if total.get(g):
+            cam = caminho(g)
+            out.append({'codigo': g, 'nome': nome[g], 'caminho': ' › '.join(cam), 'nivel': len(cam) - 1,
+                        'ativos': total[g]})
+    return sorted(out, key=lambda x: x['caminho'].upper())
+
+
+def grupos_disponiveis(filial: int) -> list[dict]:
+    df, erp, _ = ax._preparado(filial)
+    return arvore_grupos(df, erp['grupos'])
 
 
 TETO_GRUPO_DIAS = 365
@@ -240,13 +358,21 @@ def painel(hoje: date | None = None) -> dict:
     from .models import ListaCritica
 
     hoje = hoje or date.today()
-    listas = list(ListaCritica.objects.prefetch_related('itens__observacao_por').all())
-    df_f, mov_f = {}, {}
+    df_f, pai_f, mov_f = {}, {}, {}
     desde = (pd.Timestamp(hoje).to_period('M') - (MESES - 1)).to_timestamp().date()
     desde = min(desde, hoje - timedelta(days=max(BASES)))
-    for filial in sorted({l.filial for l in listas}):
+    for filial in sorted(set(ListaCritica.objects.values_list('filial', flat=True))):
         df, erp, _ = ax._preparado(filial)
         df_f[filial] = df
+        pai_f[filial] = ax.arvore(erp['grupos'])[2]
+    # Itens novos dos grupos do SGA entram antes de montar (com o selo "Novo").
+    for lista in [l for l in ListaCritica.objects.all() if l.grupos_sga]:  # filtro de JSON vazio varia no MySQL
+        try:
+            sincronizar(lista, df_f.get(lista.filial), pai_f.get(lista.filial, {}))
+        except Exception:
+            logger.exception('itens críticos: sincronizar %s', lista)
+    listas = list(ListaCritica.objects.prefetch_related('itens__observacao_por', 'itens__incluido_por').all())
+    for filial in df_f:
         codigos = sorted({it.codigo for l in listas if l.filial == filial for it in l.itens.all()})
         mov_f[filial] = ins.preparar_movimento(ins.ler_movimento(filial, codigos, desde))
     dados = montar(listas, df_f, mov_f, hoje)
