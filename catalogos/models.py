@@ -660,3 +660,53 @@ class FotoEquipamentoPecas(models.Model):
     arquivo = models.CharField(max_length=255, help_text='JPEG em privado/catalogos_pecas/equipamentos/')
     enviado_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
     enviado_em = models.DateTimeField(auto_now=True)
+
+
+# ---------------------------------------------------------------------------------------------------------
+# 08/12/2026 — Itens críticos (Suprimentos): substitui as planilhas de acompanhamento do almoxarifado
+# (Lubrificantes, Correia em V, Embalagens matriz/ATM). A lista e a anotação são do app; estoque, consumo
+# e compra em andamento vêm do SGA na hora (catalogos/itens_criticos.py).
+# ---------------------------------------------------------------------------------------------------------
+
+class ListaCritica(models.Model):
+    """Uma lista de acompanhamento (ex.: Lubrificantes), de uma filial, com as regras do aviso."""
+    nome = models.CharField(max_length=80)
+    filial = models.IntegerField(default=0, help_text='FILCOD do SGA (0 = matriz, 3 = UP ATM)')
+    icone = models.CharField(max_length=40, blank=True, default='', help_text='pi pi-… (opcional)')
+    # Cobertura = estoque ÷ consumo médio diário dos últimos `base_dias`.
+    base_dias = models.PositiveIntegerField(default=90, help_text='Dias de consumo para a média')
+    atencao_dias = models.PositiveIntegerField(default=30, help_text='Atenção quando a cobertura fica abaixo disso')
+    excesso_dias = models.PositiveIntegerField(null=True, blank=True, help_text='Excesso acima disso; vazio = sem aviso de excesso')
+    ordem = models.PositiveIntegerField(default=0)
+    criado_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Lista de itens críticos'
+        verbose_name_plural = 'Listas de itens críticos'
+        ordering = ('ordem', 'id')
+
+    def __str__(self):
+        return self.nome
+
+
+class ItemCritico(models.Model):
+    lista = models.ForeignKey(ListaCritica, on_delete=models.CASCADE, related_name='itens')
+    codigo = models.IntegerField(help_text='ESTQCOD do SGA')
+    secao = models.CharField(max_length=60, blank=True, default='', help_text='Agrupamento na tela (ex.: ARGAMASSA)')
+    # "Não comprar" da planilha: item sob demanda — fica na lista, mas sem aviso de atenção.
+    nao_comprar = models.BooleanField(default=False)
+    observacao = models.CharField(max_length=300, blank=True, default='')
+    observacao_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    observacao_em = models.DateTimeField(null=True, blank=True)
+    ordem = models.PositiveIntegerField(default=0)
+    incluido_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    incluido_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Item crítico'
+        verbose_name_plural = 'Itens críticos'
+        unique_together = ('lista', 'codigo')
+        ordering = ('ordem', 'id')
+
+    def __str__(self):
+        return f'{self.lista} · {self.codigo}'

@@ -1,0 +1,177 @@
+"""
+Itens críticos (08/12/2026): as planilhas de acompanhamento do almoxarifado (Lubrificantes,
+Correia em V, Embalagens matriz/ATM) viraram listas no app (models.ListaCritica/ItemCritico).
+
+Por item, do SGA na hora (mesmas fontes do Almoxarifado e dos Insumos):
+- estoque = saldo do almoxarifado GERAL (o mesmo das telas); `saldo_fabrica` é o que já foi
+  transferido para a FÁBRICA e ainda não consumido (informativo, como a coluna da planilha);
+- consumo = saída do GERAL (requisição + transferência por lançamento de produção), líquido de
+  devolução — almox_insumos.ler_movimento; mês a mês (12 meses de calendário, o atual até hoje) e
+  nos últimos 15/30/60/90 dias (as colunas da planilha de embalagens);
+- cobertura (dias) = estoque ÷ consumo médio diário dos últimos `lista.base_dias`;
+- compra em andamento = a mesma do Almoxarifado (requisição/coleta/ordem, nota pendente).
+
+Situação (a coluna "AVISO" das planilhas):
+- sob_demanda: marcado "não comprar" — fica na lista, sem aviso;
+- sem_estoque: estoque zero com consumo;
+- atencao: cobertura abaixo de `atencao_dias` (planilha: "estoque < média do mês"/"< consumo de 30 dias");
+- excesso: cobertura acima de `excesso_dias` (só embalagens: "> consumo de 90 dias");
+- sem_consumo: não saiu nada nos últimos `base_dias`;
+- ok.
+Sugestão de compra = o que falta para cobrir `atencao_dias` (+ o prazo, se houver) descontando
+o que já está em compra.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import date, timedelta
+
+import pandas as pd
+
+from . import almoxarifado as ax
+from . import almox_insumos as ins
+
+logger = logging.getLogger(__name__)
+
+JANELAS = (15, 30, 60, 90)
+BASES = (30, 60, 90, 180, 365)
+MESES = 12
+SITUACOES = ('sem_estoque', 'atencao', 'ok', 'excesso', 'sem_consumo', 'sob_demanda')
+
+
+def _n(v) -> float:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return 0.0
+    return 0.0 if pd.isna(f) else f
+
+
+def situacao(saldo: float, cons_dia: float, cobertura: float | None, atencao: int, excesso: int | None,
+             nao_comprar: bool) -> str:
+    if nao_comprar:
+        return 'sob_demanda'
+    if cons_dia <= 0:
+        return 'sem_consumo'
+    if saldo <= 0:
+        return 'sem_estoque'
+    if cobertura is not None and cobertura < atencao:
+        return 'atencao'
+    if excesso and cobertura is not None and cobertura > excesso:
+        return 'excesso'
+    return 'ok'
+
+
+def meses_rotulos(hoje: date) -> list[str]:
+    atual = pd.Timestamp(hoje).to_period('M')
+    return [str(atual - k) for k in range(MESES - 1, -1, -1)]
+
+
+def consumo_por_item(mov: pd.DataFrame, hoje: date, base_dias: int) -> dict[int, dict]:
+    """{codigo: {meses: [12], janelas: {15: q, …}, base: q}} a partir do movimento diário preparado."""
+    if mov.empty:
+        return {}
+    fim = pd.Timestamp(hoje)
+    rot = meses_rotulos(hoje)
+    m = mov[mov.CONS_Q != 0].copy()
+    m['MES'] = m.DIA.dt.to_period('M').astype(str)
+    out: dict[int, dict] = {}
+    for cod, g in m.groupby('ESTQ'):
+        por_mes = g.groupby('MES').CONS_Q.sum()
+        idade = (fim - g.DIA).dt.days
+        out[int(cod)] = {
+            'meses': [round(float(por_mes.get(r, 0.0)), 3) for r in rot],
+            # "últimos N dias" inclui hoje: idade 0..N-1
+            # Devolução maior que a saída no período deixaria negativo: conta como zero.
+            'janelas': {n: max(0.0, round(float(g.CONS_Q[idade < n].sum()), 3)) for n in JANELAS},
+            'base': max(0.0, round(float(g.CONS_Q[idade < base_dias].sum()), 3)),
+        }
+    return out
+
+
+def montar_item(it, r, cons: dict | None, lista) -> dict:
+    """`it` = ItemCritico; `r` = linha do df do almoxarifado (None se o código não existe no SGA)."""
+    cons = cons or {}
+    saldo = _n(r.SALDO) if r is not None else 0.0
+    base_q = _n(cons.get('base'))
+    cons_dia = base_q / lista.base_dias if lista.base_dias else 0.0
+    cobertura = round(saldo / cons_dia, 1) if cons_dia > 0 else None
+    compra = ax.resumo_compra(getattr(r, 'COMPRAS', None) if r is not None else None)
+    sit = situacao(saldo, cons_dia, cobertura, lista.atencao_dias, lista.excesso_dias, it.nao_comprar)
+    alvo = cons_dia * lista.atencao_dias
+    sugestao = max(0.0, alvo - saldo - compra['em_compra']) if sit in ('sem_estoque', 'atencao') else 0.0
+    return {
+        'id': it.id,
+        'codigo': it.codigo,
+        'existe': r is not None,
+        'nome': str(r.ESTQNOME or '').strip() if r is not None else f'Item {it.codigo} não encontrado no SGA',
+        'unidade': str(r.ESPSIGLA or '').strip() if r is not None else '',
+        'grupo_item': (getattr(r, 'GALM_NOME', None) or getattr(r, 'SUB_NOME', '') or '') if r is not None else '',
+        'localizacao': ax._texto_loc(getattr(r, 'LOCAL', '')) if r is not None else '',
+        'secao': it.secao,
+        'nao_comprar': it.nao_comprar,
+        'observacao': it.observacao,
+        'observacao_por': ins.nome_usuario(it.observacao_por) if it.observacao_por_id else '',
+        'observacao_em': it.observacao_em.isoformat() if it.observacao_em else None,
+        'saldo': round(saldo, 3),
+        'saldo_fabrica': round(_n(getattr(r, 'SALDO_FABRICA', 0.0)), 3) if r is not None else 0.0,
+        'custo': round(_n(getattr(r, 'CUSTO', 0.0)), 4) if r is not None else 0.0,
+        'valor': round(_n(getattr(r, 'VALOR', 0.0)), 2) if r is not None else 0.0,
+        'minimo_sga': round(_n(getattr(r, 'MINIMO_SGA', getattr(r, 'MINIMO', 0.0))), 3) if r is not None else 0.0,
+        'consumo_meses': cons.get('meses') or [0.0] * MESES,
+        'consumo_janelas': {str(n): _n((cons.get('janelas') or {}).get(n)) for n in JANELAS},
+        'media_mensal': round(cons_dia * 30, 3),
+        'consumo_dia': round(cons_dia, 4),
+        'cobertura_dias': cobertura,
+        'situacao': sit,
+        'sugestao': round(sugestao, 3),
+        'tem_foto': bool(getattr(r, 'TEM_FOTO', False)) if r is not None else False,
+        **compra,
+    }
+
+
+def lista_dict(lista) -> dict:
+    return {'id': lista.id, 'nome': lista.nome, 'filial': lista.filial, 'icone': lista.icone,
+            'base_dias': lista.base_dias, 'atencao_dias': lista.atencao_dias, 'excesso_dias': lista.excesso_dias,
+            'ordem': lista.ordem}
+
+
+def contar(itens: list[dict]) -> dict:
+    c = {s: 0 for s in SITUACOES}
+    for i in itens:
+        c[i['situacao']] += 1
+    c['itens'] = len(itens)
+    c['em_compra'] = sum(1 for i in itens if i['compras'])
+    c['alerta_sem_compra'] = sum(1 for i in itens if i['situacao'] in ('sem_estoque', 'atencao') and not i['compras'])
+    c['valor'] = round(sum(i['valor'] for i in itens), 2)
+    return c
+
+
+def montar(listas, df_por_filial: dict, mov_por_filial: dict, hoje: date) -> dict:
+    out = []
+    for lista in listas:
+        df = df_por_filial.get(lista.filial)
+        linhas = {int(c): r for c, r in zip(df.ESTQCOD, df.itertuples())} if df is not None else {}
+        mov = mov_por_filial.get(lista.filial)
+        cons = consumo_por_item(mov, hoje, lista.base_dias) if mov is not None else {}
+        itens = [montar_item(it, linhas.get(it.codigo), cons.get(it.codigo), lista) for it in lista.itens.all()]
+        out.append({**lista_dict(lista), 'resumo': contar(itens), 'itens': itens})
+    return {'meses': meses_rotulos(hoje), 'janelas': list(JANELAS), 'listas': out}
+
+
+def painel(hoje: date | None = None) -> dict:
+    from .models import ListaCritica
+
+    hoje = hoje or date.today()
+    listas = list(ListaCritica.objects.prefetch_related('itens__observacao_por').all())
+    df_f, mov_f = {}, {}
+    desde = (pd.Timestamp(hoje).to_period('M') - (MESES - 1)).to_timestamp().date()
+    desde = min(desde, hoje - timedelta(days=max(BASES)))
+    for filial in sorted({l.filial for l in listas}):
+        df, erp, _ = ax._preparado(filial)
+        df_f[filial] = df
+        codigos = sorted({it.codigo for l in listas if l.filial == filial for it in l.itens.all()})
+        mov_f[filial] = ins.preparar_movimento(ins.ler_movimento(filial, codigos, desde))
+    dados = montar(listas, df_f, mov_f, hoje)
+    dados['filiais'] = ax.filiais()
+    return dados

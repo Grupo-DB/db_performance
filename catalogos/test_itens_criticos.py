@@ -1,0 +1,136 @@
+"""Itens críticos (08/12/2026)."""
+import importlib
+from datetime import date
+
+import pandas as pd
+from django.contrib.auth.models import Group, User
+from django.test import SimpleTestCase, TestCase
+from rest_framework.test import APIClient
+from unittest import mock
+
+from catalogos import almox_insumos as ins
+from catalogos import almoxarifado as a
+from catalogos import itens_criticos as ic
+from catalogos.models import ItemCritico, ListaCritica
+from catalogos.test_almoxarifado import GRUPOS, item
+
+HOJE = date(2026, 12, 8)
+
+
+def mov(*linhas):
+    """(item, 'AAAA-MM-DD', quantidade consumida) — vira saída tipo 2 (quantidade negativa no SGA)."""
+    return ins.preparar_movimento(pd.DataFrame([{'ESTQ': e, 'DIA': pd.Timestamp(d), 'TIPO': 2, 'QUANT': -q, 'VALOR': -q}
+                                                for e, d, q in linhas]))
+
+
+class SituacaoTests(SimpleTestCase):
+    def test_regras(self):
+        s = ic.situacao
+        self.assertEqual(s(10, 1, 10, 30, None, True), 'sob_demanda')
+        self.assertEqual(s(10, 0, None, 30, None, False), 'sem_consumo')
+        self.assertEqual(s(0, 1, 0, 30, None, False), 'sem_estoque')
+        self.assertEqual(s(20, 1, 20, 30, None, False), 'atencao')
+        self.assertEqual(s(40, 1, 40, 30, None, False), 'ok')
+        self.assertEqual(s(100, 1, 100, 30, 90, False), 'excesso')
+        self.assertEqual(s(100, 1, 100, 30, None, False), 'ok')     # lista sem excesso
+
+
+class ConsumoTests(SimpleTestCase):
+    def test_meses_e_janelas(self):
+        m = mov((1, '2026-12-08', 5), (1, '2026-11-20', 10), (1, '2026-10-01', 7), (1, '2025-12-15', 3), (2, '2026-12-01', 1))
+        c = ic.consumo_por_item(m, HOJE, 90)
+        self.assertEqual(c[1]['meses'][-1], 5)          # dez/26 até hoje
+        self.assertEqual(c[1]['meses'][-2], 10)
+        self.assertEqual(c[1]['meses'][0], 0)           # jan/26 (12 meses: jan..dez de 2026)
+        self.assertEqual(c[1]['janelas'], {15: 5, 30: 15, 60: 15, 90: 22})
+        self.assertEqual(c[1]['base'], 22)
+
+    def test_devolucao_nao_fica_negativa(self):
+        m = mov((1, '2026-12-08', -4), (1, '2026-12-01', 1))
+        self.assertEqual(ic.consumo_por_item(m, HOJE, 30)[1]['janelas'][15], 0)
+
+
+class MontarTests(TestCase):
+    def setUp(self):
+        df = a.preparar_itens(pd.DataFrame([item(1, 12, 30, 0), item(4, 12, 0, 0), item(7, 12, 500, 0)]), GRUPOS)
+        a.juntar_compras(df, {4: [{'etapa': 'ordem', 'etapa_rotulo': 'Ordem de compra', 'ordem': 99, 'requisicao': 1,
+                                   'detalhe': '', 'quantidade': 10.0}]})
+        a.juntar_fotos(df, set())
+        self.df = df
+        self.lista = ListaCritica.objects.create(nome='Lub', base_dias=30, atencao_dias=30, excesso_dias=90)
+        for c in (1, 4, 7, 9):
+            ItemCritico.objects.create(lista=self.lista, codigo=c, nao_comprar=(c == 9))
+
+    def test_lista(self):
+        m = mov((1, '2026-12-01', 60), (4, '2026-12-01', 30), (7, '2026-12-01', 30))
+        d = ic.montar([self.lista], {0: self.df}, {0: m}, HOJE)
+        itens = {i['codigo']: i for i in d['listas'][0]['itens']}
+        self.assertEqual(itens[1]['situacao'], 'atencao')        # 30 ÷ 2/dia = 15 dias < 30
+        self.assertEqual(itens[1]['cobertura_dias'], 15)
+        self.assertEqual(itens[1]['sugestao'], 30)                # cobrir 30 dias = 60 − 30
+        self.assertEqual(itens[4]['situacao'], 'sem_estoque')
+        self.assertEqual(itens[4]['sugestao'], 20)                # 30 − 0 − 10 em compra
+        self.assertTrue(itens[4]['compra_texto'].startswith('Ordem de compra 99'))
+        self.assertEqual(itens[7]['situacao'], 'excesso')         # 500 dias
+        self.assertFalse(itens[9]['existe'])
+        self.assertEqual(itens[9]['situacao'], 'sob_demanda')
+        r = d['listas'][0]['resumo']
+        self.assertEqual((r['atencao'], r['sem_estoque'], r['excesso'], r['alerta_sem_compra']), (1, 1, 1, 1))
+
+
+class MigrationSemeiaTests(TestCase):
+    def test_semeia_as_quatro_listas(self):
+        from django.apps import apps
+        mig = importlib.import_module('catalogos.migrations.0020_itens_criticos')
+        mig.semear(apps, None)
+        self.assertEqual(list(ListaCritica.objects.values_list('nome', 'filial')),
+                         [('Lubrificantes', 0), ('Correia em V', 0), ('Embalagens e insumos · Matriz', 0),
+                          ('Embalagens e insumos · ATM', 3)])
+        self.assertEqual(ItemCritico.objects.filter(lista__nome='Correia em V', nao_comprar=True).count(), 29)
+        self.assertTrue(ItemCritico.objects.filter(codigo=20965, observacao='EM O.C 142240').exists())
+
+
+class ApiTests(TestCase):
+    def setUp(self):
+        self.gestor = User.objects.create_user('g')
+        self.gestor.groups.add(Group.objects.create(name='comprasGestor'))
+        self.comprador = User.objects.create_user('c')
+        self.comprador.groups.add(Group.objects.create(name='comprasComprador'))
+        self.fora = User.objects.create_user('f')
+        self.lista = ListaCritica.objects.create(nome='Lub')
+        self.item = ItemCritico.objects.create(lista=self.lista, codigo=282)
+
+    def cli(self, u):
+        c = APIClient()
+        c.force_authenticate(u)
+        return c
+
+    def test_painel_acesso(self):
+        with mock.patch.object(ic, 'painel', return_value={'listas': []}):
+            self.assertEqual(self.cli(self.fora).get('/catalogos/erp/almoxarifado/criticos/').status_code, 403)
+            r = self.cli(self.comprador).get('/catalogos/erp/almoxarifado/criticos/')
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(r.data['pode_editar'])
+
+    def test_observacao_e_estrutura(self):
+        url = f'/catalogos/erp/almoxarifado/criticos/itens/{self.item.pk}/'
+        r = self.cli(self.comprador).patch(url, {'observacao': 'EM O.C 1'}, format='json')
+        self.assertEqual(r.status_code, 200)
+        self.item.refresh_from_db()
+        self.assertEqual((self.item.observacao, self.item.observacao_por), ('EM O.C 1', self.comprador))
+        self.assertEqual(self.cli(self.comprador).patch(url, {'nao_comprar': True}, format='json').status_code, 403)
+        self.assertEqual(self.cli(self.gestor).patch(url, {'nao_comprar': True}, format='json').status_code, 200)
+        self.assertEqual(self.cli(self.comprador).delete(url).status_code, 403)
+
+    def test_incluir_e_lista(self):
+        c = self.cli(self.gestor)
+        r = c.post('/catalogos/erp/almoxarifado/criticos/itens/', {'lista': self.lista.pk, 'codigo': 300}, format='json')
+        self.assertEqual(r.status_code, 201)
+        r = c.post('/catalogos/erp/almoxarifado/criticos/itens/', {'lista': self.lista.pk, 'codigo': 300}, format='json')
+        self.assertEqual(r.status_code, 400)
+        r = c.patch(f'/catalogos/erp/almoxarifado/criticos/listas/{self.lista.pk}/', {'atencao_dias': 60, 'excesso_dias': 30}, format='json')
+        self.assertEqual(r.status_code, 400)                      # excesso ≤ atenção
+        r = c.patch(f'/catalogos/erp/almoxarifado/criticos/listas/{self.lista.pk}/', {'atencao_dias': 45, 'excesso_dias': 120, 'base_dias': 365}, format='json')
+        self.assertEqual((r.status_code, r.data['excesso_dias']), (200, 120))
+        r = c.post('/catalogos/erp/almoxarifado/criticos/listas/', {'nome': 'Rolamentos', 'filial': 0}, format='json')
+        self.assertEqual(r.status_code, 201)
