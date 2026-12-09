@@ -246,3 +246,7 @@ class CoberturaDoGrupoTests(SimpleTestCase):
         itens = [self.it('E', 10000, 1), self.it('E', 0, 1, sit='sem_estoque'), self.it('E', 500, 0)]   # 1 item sobrando, 1 zerado, 1 parado
         g = ic.grupos_secao(itens, lista)[0]
         self.assertEqual((g['saldo'], g['cobertura_dias']), (365, 182.5))
+
+    def test_lista_toda(self):
+        g = ic.somar_conjunto([self.it('', 30, 1), self.it('A', 0, 1, sit='sem_estoque')], 30, None)
+        self.assertEqual((g['cobertura_dias'], g['situacao'], g['alertas'], g['itens']), (15.0, 'atencao', 1, 2))
