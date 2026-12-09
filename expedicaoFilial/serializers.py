@@ -1,3 +1,5 @@
+import re
+import unicodedata
 from decimal import Decimal
 
 from rest_framework import serializers
@@ -41,6 +43,55 @@ def fotos_por_codigo() -> dict[int, dict]:
             except (TypeError, ValueError):
                 continue
     return out
+
+
+# ── Foto da tabela de preços pelo nome ──
+# A tabela de preços (planilha da filial) não tem código do SGA: a foto sai do catálogo do Comercial casando
+# linha + produto + embalagem com a descrição da foto ("PRIMEX ARV-I MÉDIA 25 KG"). Conferido em 09/12/2026 nas 33
+# linhas da MPA: 29 casam certo, 4 ficam sem (assentamento, os 2 pisos e o balde de 3 kg não têm foto no catálogo).
+_PALAVRAS_VAZIAS = {'EM', 'DE', 'DA', 'DO', 'C', 'COM', 'E', 'SC', 'SACO', 'BALDE', 'A', 'P', 'INTERNA', 'EXTERNA',
+                    'INTERIOR', 'EXTERIOR', 'DB', 'MPA'}
+_SINONIMOS = {'CHI': 'CH-I', 'CHII': 'CH-II', 'ARVIII': 'ARV-III', 'MULTICHAPISCO': 'MULTI CHAPISCO', 'FIBRAS': 'FIBRA',
+              'CV-C': 'CVC'}
+
+
+def _palavras(*partes) -> set[str]:
+    t = ' '.join(p or '' for p in partes)
+    t = unicodedata.normalize('NFD', t).encode('ascii', 'ignore').decode().upper()
+    t = re.sub(r'(\d+)\s*KG', r'\1KG', t)
+    for de, para in _SINONIMOS.items():
+        t = re.sub(rf'\b{re.escape(de)}\b', para, t)
+    return {w.strip('-') for w in re.split(r'[^A-Z0-9\-]+', t) if w.strip('-') and w.strip('-') not in _PALAVRAS_VAZIAS}
+
+
+def fotos_por_descricao() -> list[tuple[set[str], dict]]:
+    from pedidosVenda.models import FotoProduto
+
+    return [(_palavras(f.descricao), {'imagem': f'/media/{f.imagem.name}', 'miniatura': f'/media/{(f.miniatura or f.imagem).name}'})
+            for f in FotoProduto.objects.exclude(descricao='') if f.imagem]
+
+
+def foto_por_nome(linha: str, produto: str, embalagem: str, fotos: list[tuple[set[str], dict]]) -> dict | None:
+    """Melhor foto para o item: mesma marca (linha), ao menos uma palavra do produto em comum além da marca, e o
+    peso (25KG) igual quando os dois dizem; desempate pela proporção de palavras em comum."""
+    alvo = _palavras(linha, produto, embalagem)
+    marca = _palavras(linha)
+    kg = {w for w in alvo if w.endswith('KG')}
+    melhor, nota = None, 0.0
+    for palavras, foto in fotos:
+        fkg = {w for w in palavras if w.endswith('KG')}
+        if kg and fkg and not (kg & fkg):
+            continue
+        if marca and not (marca & palavras):
+            continue
+        a, f = alvo - kg - marca, palavras - fkg - marca
+        comum = a & f
+        if not comum:
+            continue
+        n = len(comum) / max(1, len(a | f)) + (0.25 if kg & fkg else 0)
+        if n > nota:
+            melhor, nota = foto, n
+    return melhor
 
 
 def fotos_dos_produtos(produtos) -> dict[int, dict]:
@@ -315,12 +366,13 @@ class PrecoTabelaSerializer(serializers.ModelSerializer):
     frete_valor = serializers.SerializerMethodField()
     revenda_com_frete = serializers.SerializerMethodField()
     atualizado_por_nome = serializers.SerializerMethodField()
+    foto = serializers.SerializerMethodField()
 
     class Meta:
         model = PrecoTabela
         fields = ['id', 'filial', 'linha', 'produto', 'embalagem', 'unidade', 'preco_gc', 'preco_mc', 'preco_revenda',
                   'frete', 'ordem', 'ativo', 'observacao', 'frete_valor', 'revenda_com_frete', 'atualizado_em',
-                  'atualizado_por_nome']
+                  'atualizado_por_nome', 'foto']
         read_only_fields = ['filial', 'atualizado_em']
 
     def validate_produto(self, valor):
@@ -334,6 +386,11 @@ class PrecoTabelaSerializer(serializers.ModelSerializer):
 
     def get_frete_valor(self, obj):
         return regras.frete_tabela(obj, self.context['config'])[0]
+
+    def get_foto(self, obj):
+        if '_fotos_nome' not in self.context:  # uma consulta por listagem, não por linha
+            self.context['_fotos_nome'] = fotos_por_descricao()
+        return foto_por_nome(obj.linha, obj.produto, obj.embalagem, self.context['_fotos_nome'])
 
     def get_revenda_com_frete(self, obj):
         return regras.frete_tabela(obj, self.context['config'])[1]

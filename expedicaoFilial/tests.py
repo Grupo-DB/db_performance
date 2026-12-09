@@ -10,7 +10,7 @@ from unittest import mock
 
 from django.contrib.auth.models import Group, User
 from django.core.management import call_command
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from rest_framework.test import APIClient
 
 from . import regras, sincronizacao
@@ -563,3 +563,46 @@ class ComandoPrecosTest(TestCase):
         call_command('carregar_dados_filial', '--sem-sga', verbosity=0)
         self.assertEqual(PrecoTabela.objects.count(), 33)
         self.assertEqual(Reajuste.objects.count(), 1)
+
+
+# ── Foto da tabela de preços pelo nome (09/12/2026) ──
+from expedicaoFilial.serializers import _palavras, foto_por_nome  # noqa: E402
+
+_FOTOS_PRECO = [(_palavras(d), {'d': d}) for d in [
+    'PRIMEX CONTRAPISO 25 KG', 'PRIMEX ARV-III REVESTIMENTO 20 KG', 'PRIMEX ARV-I MÉDIA 25 KG',
+    'PRIMEX ARV-II GROSSA C/ FIBRAS 25 KG', 'PRIMEX MULTICHAPISCO 20 KG', 'PRIMEX COLANTE AC-II 20 KG',
+    'PRIMEX COLANTE AC-III 20 KG', 'FINALIZA MASSA ACABAMENTO EM PASTA BALDE 25 KG',
+    'FINALIZA MASSA ACABAMENTO EM PASTA SACO 15 KG', 'FINALIZA MASSA CORRIDA EM PASTA SACO 15 KG',
+    'PRIMOR CAL VIRGEM CV-C 20 KG', 'PRIMOR SELEÇÃO CAL VIRGEM CV-C 20 KG', 'PRIMOR CAL HIDRATADA CH-I 20 KG',
+    'PRIMOR CAL HIDRATADA CH-II 20 KG',
+]]
+
+
+def _casar(linha, produto, emb):
+    f = foto_por_nome(linha, produto, emb, _FOTOS_PRECO)
+    return f and f['d']
+
+
+class FotoPrecoPorNomeTest(SimpleTestCase):
+    def test_casa_pelo_nome_e_peso(self):
+        self.assertEqual(_casar('PRIMEX', 'MEDIA ARV-I', '25KG'), 'PRIMEX ARV-I MÉDIA 25 KG')
+        self.assertEqual(_casar('PRIMEX', 'GROSSA C/ FIBRA ARV-II', '25KG'), 'PRIMEX ARV-II GROSSA C/ FIBRAS 25 KG')
+        self.assertEqual(_casar('PRIMEX', 'ARV-III', '20KG'), 'PRIMEX ARV-III REVESTIMENTO 20 KG')
+        self.assertEqual(_casar('PRIMEX', 'MULTI CHAPISCO COLHER', '20KG'), 'PRIMEX MULTICHAPISCO 20 KG')
+        self.assertEqual(_casar('PRIMEX', 'COLANTE AC-II EXTERIOR', '20KG'), 'PRIMEX COLANTE AC-II 20 KG')
+        self.assertEqual(_casar('FINALIZA', 'MASSA ACABAMENTO EXTERNA EM PASTA', '25KG'),
+                         'FINALIZA MASSA ACABAMENTO EM PASTA BALDE 25 KG')
+        self.assertEqual(_casar('FINALIZA', 'MASSA ACABAMENTO EXTERNA EM PASTA', '15KG'),
+                         'FINALIZA MASSA ACABAMENTO EM PASTA SACO 15 KG')
+
+    def test_cal_sem_embalagem(self):
+        self.assertEqual(_casar('PRIMOR', 'CAL HIDRATADA CHII', ''), 'PRIMOR CAL HIDRATADA CH-II 20 KG')
+        self.assertEqual(_casar('PRIMOR', 'CAL VIRGEM SELEÇÃO', ''), 'PRIMOR SELEÇÃO CAL VIRGEM CV-C 20 KG')
+        self.assertEqual(_casar('PRIMOR', 'CAL VIRGEM COMUM CV-C', ''), 'PRIMOR CAL VIRGEM CV-C 20 KG')
+
+    def test_sem_foto_nao_inventa(self):
+        # só a marca em comum não basta (era o "Contrapiso" para Assentamento e Piso)
+        self.assertIsNone(_casar('PRIMEX', 'ASSENTAMENTO DE ALVENARIA AAV', '25KG'))
+        self.assertIsNone(_casar('PRIMEX', 'PISO 5MPA', '25KG'))
+        # peso diferente não casa (balde de 3 kg)
+        self.assertIsNone(_casar('FINALIZA', 'MASSA ACABAMENTO EXTERNA EM PASTA', '3KG'))
