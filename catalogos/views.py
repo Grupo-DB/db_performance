@@ -1315,7 +1315,28 @@ def almoxarifado_insumos_usuarios(request):
 
 def _criticos_item_dict(it):
     return {'id': it.id, 'lista': it.lista_id, 'codigo': it.codigo, 'secao': it.secao, 'nao_comprar': it.nao_comprar,
-            'observacao': it.observacao, 'observacao_em': it.observacao_em.isoformat() if it.observacao_em else None}
+            'observacao': it.observacao, 'observacao_em': it.observacao_em.isoformat() if it.observacao_em else None,
+            'atencao_dias': it.atencao_dias, 'excesso_dias': it.excesso_dias}
+
+
+def _criticos_prazo(v, campo: str, minimo: int):
+    """'' / None = herda (None); número >= minimo. Levanta ValueError com a mensagem."""
+    if v in (None, ''):
+        return None
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        raise ValueError(f'{campo} inválido.')
+    if not minimo <= n <= 999:
+        raise ValueError(f'{campo} deve ficar entre {minimo} e 999 dias.')
+    return n
+
+
+def _criticos_prazos_ok(atencao, excesso, base_atencao) -> str | None:
+    a = atencao or base_atencao
+    if excesso and a and excesso <= a:
+        return 'O excesso precisa ser maior que o prazo de atenção.'
+    return None
 
 
 @api_view(['GET'])
@@ -1367,7 +1388,7 @@ def almoxarifado_criticos_item(request, pk):
     it = ItemCritico.objects.filter(pk=pk).first()
     if not it:
         return Response({'erro': 'Item não encontrado.'}, status=status.HTTP_404_NOT_FOUND)
-    estrutura = request.method == 'DELETE' or any(k in request.data for k in ('nao_comprar', 'secao'))
+    estrutura = request.method == 'DELETE' or any(k in request.data for k in ('nao_comprar', 'secao', 'atencao_dias', 'excesso_dias'))
     erro = _almox_acesso(request, editar=True) if estrutura else _almox_acesso(request, tela='criticos')
     if erro:
         return erro
@@ -1384,6 +1405,19 @@ def almoxarifado_criticos_item(request, pk):
         it.nao_comprar = bool(request.data.get('nao_comprar'))
     if 'secao' in request.data:
         it.secao = str(request.data.get('secao') or '')[:60].strip()
+    try:
+        if 'atencao_dias' in request.data:
+            it.atencao_dias = _criticos_prazo(request.data.get('atencao_dias'), 'atencao_dias', 1)
+        if 'excesso_dias' in request.data:
+            it.excesso_dias = _criticos_prazo(request.data.get('excesso_dias'), 'excesso_dias', 0)
+    except ValueError as exc:
+        return Response({'erro': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    if 'atencao_dias' in request.data or 'excesso_dias' in request.data:
+        from .itens_criticos import regra
+        rg = regra(it, it.lista)
+        msg = _criticos_prazos_ok(rg['atencao_dias'], rg['excesso_dias'], None)
+        if msg:
+            return Response({'erro': msg}, status=status.HTTP_400_BAD_REQUEST)
     it.save()
     return Response(_criticos_item_dict(it))
 
@@ -1421,6 +1455,24 @@ def _criticos_lista_campos(dados, lista):
                 return 'O excesso precisa ser maior que o prazo de atenção.'
     if 'icone' in dados:
         lista.icone = str(dados.get('icone') or '')[:40]
+    if 'regras_secao' in dados:
+        bruto = dados.get('regras_secao') or {}
+        if not isinstance(bruto, dict):
+            return 'regras_secao inválido.'
+        regras = {}
+        try:
+            for secao, r in bruto.items():
+                r = r or {}
+                at = _criticos_prazo(r.get('atencao_dias'), 'atencao_dias', 1)
+                ex = _criticos_prazo(r.get('excesso_dias'), 'excesso_dias', 0)
+                msg = _criticos_prazos_ok(at, ex, lista.atencao_dias)
+                if msg:
+                    return f'{secao}: {msg}'
+                if at is not None or ex is not None:
+                    regras[str(secao)[:60]] = {k: v for k, v in (('atencao_dias', at), ('excesso_dias', ex)) if v is not None}
+        except ValueError as exc:
+            return str(exc)
+        lista.regras_secao = regras
     return None
 
 

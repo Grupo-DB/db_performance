@@ -89,6 +89,24 @@ def consumo_por_item(mov: pd.DataFrame, hoje: date, base_dias: int) -> dict[int,
     return out
 
 
+def regra(it, lista) -> dict:
+    """Prazos que valem para o item: o do item, senão o da seção, senão o da lista.
+    excesso 0 em qualquer nível = sem aviso de excesso."""
+    sec = (getattr(lista, 'regras_secao', None) or {}).get(it.secao or '') or {}
+    atencao, origem_a = lista.atencao_dias, 'lista'
+    excesso, origem_e = lista.excesso_dias, 'lista'
+    if sec.get('atencao_dias'):
+        atencao, origem_a = int(sec['atencao_dias']), 'secao'
+    if sec.get('excesso_dias') is not None:
+        excesso, origem_e = int(sec['excesso_dias']), 'secao'
+    if getattr(it, 'atencao_dias', None):
+        atencao, origem_a = it.atencao_dias, 'item'
+    if getattr(it, 'excesso_dias', None) is not None:
+        excesso, origem_e = it.excesso_dias, 'item'
+    return {'atencao_dias': atencao, 'excesso_dias': excesso or None, 'origem_atencao': origem_a, 'origem_excesso': origem_e,
+            'item_atencao_dias': getattr(it, 'atencao_dias', None), 'item_excesso_dias': getattr(it, 'excesso_dias', None)}
+
+
 def montar_item(it, r, cons: dict | None, lista) -> dict:
     """`it` = ItemCritico; `r` = linha do df do almoxarifado (None se o código não existe no SGA)."""
     cons = cons or {}
@@ -97,8 +115,9 @@ def montar_item(it, r, cons: dict | None, lista) -> dict:
     cons_dia = base_q / lista.base_dias if lista.base_dias else 0.0
     cobertura = round(saldo / cons_dia, 1) if cons_dia > 0 else None
     compra = ax.resumo_compra(getattr(r, 'COMPRAS', None) if r is not None else None)
-    sit = situacao(saldo, cons_dia, cobertura, lista.atencao_dias, lista.excesso_dias, it.nao_comprar)
-    alvo = cons_dia * lista.atencao_dias
+    rg = regra(it, lista)
+    sit = situacao(saldo, cons_dia, cobertura, rg['atencao_dias'], rg['excesso_dias'], it.nao_comprar)
+    alvo = cons_dia * rg['atencao_dias']
     sugestao = max(0.0, alvo - saldo - compra['em_compra']) if sit in ('sem_estoque', 'atencao') else 0.0
     return {
         'id': it.id,
@@ -125,6 +144,7 @@ def montar_item(it, r, cons: dict | None, lista) -> dict:
         'consumo_dia': round(cons_dia, 4),
         'cobertura_dias': cobertura,
         'situacao': sit,
+        'regra': rg,
         'sugestao': round(sugestao, 3),
         'tem_foto': bool(getattr(r, 'TEM_FOTO', False)) if r is not None else False,
         **compra,
@@ -134,7 +154,7 @@ def montar_item(it, r, cons: dict | None, lista) -> dict:
 def lista_dict(lista) -> dict:
     return {'id': lista.id, 'nome': lista.nome, 'filial': lista.filial, 'icone': lista.icone,
             'base_dias': lista.base_dias, 'atencao_dias': lista.atencao_dias, 'excesso_dias': lista.excesso_dias,
-            'ordem': lista.ordem}
+            'regras_secao': getattr(lista, 'regras_secao', None) or {}, 'ordem': lista.ordem}
 
 
 def contar(itens: list[dict]) -> dict:

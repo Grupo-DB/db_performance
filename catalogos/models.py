@@ -677,6 +677,9 @@ class ListaCritica(models.Model):
     base_dias = models.PositiveIntegerField(default=90, help_text='Dias de consumo para a média')
     atencao_dias = models.PositiveIntegerField(default=30, help_text='Atenção quando a cobertura fica abaixo disso')
     excesso_dias = models.PositiveIntegerField(null=True, blank=True, help_text='Excesso acima disso; vazio = sem aviso de excesso')
+    # 09/12/2026: prazos por seção {"Big Bag": {"atencao_dias": 45, "excesso_dias": 120}}; chave ausente herda da lista,
+    # excesso_dias 0 = sem aviso de excesso na seção.
+    regras_secao = models.JSONField(default=dict, blank=True)
     ordem = models.PositiveIntegerField(default=0)
     criado_em = models.DateTimeField(auto_now_add=True)
 
@@ -695,6 +698,9 @@ class ItemCritico(models.Model):
     secao = models.CharField(max_length=60, blank=True, default='', help_text='Agrupamento na tela (ex.: ARGAMASSA)')
     # "Não comprar" da planilha: item sob demanda — fica na lista, mas sem aviso de atenção.
     nao_comprar = models.BooleanField(default=False)
+    # 09/12/2026: prazos do próprio item (vazio = herda da seção/lista; excesso 0 = sem aviso de excesso).
+    atencao_dias = models.PositiveIntegerField(null=True, blank=True)
+    excesso_dias = models.PositiveIntegerField(null=True, blank=True)
     observacao = models.CharField(max_length=300, blank=True, default='')
     observacao_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
     observacao_em = models.DateTimeField(null=True, blank=True)

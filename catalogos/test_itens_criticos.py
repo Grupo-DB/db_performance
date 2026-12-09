@@ -178,3 +178,44 @@ class EmbalagensResumoTests(SimpleTestCase):
         self.assertEqual(m['por_tipo'][0]['variacao'], 25.0)            # 50 × 40 no mesmo período
         f = self.er.por_filial(baixas, rec, 2026, {0: 'Matriz', 3: 'ATM'})
         self.assertEqual([(x['nome'], x['pct']) for x in f], [('Matriz', 5.0), ('ATM', 30.0)])
+
+
+class PrazosPorItemESecaoTests(TestCase):
+    def setUp(self):
+        self.lista = ListaCritica.objects.create(nome='Emb', base_dias=30, atencao_dias=30, excesso_dias=90,
+                                                 regras_secao={'Big Bag': {'atencao_dias': 60, 'excesso_dias': 0}})
+        self.gestor = User.objects.create_user('g2')
+        self.gestor.groups.add(Group.objects.get_or_create(name='comprasGestor')[0])
+
+    def test_item_secao_lista(self):
+        lista = ItemCritico.objects.create(lista=self.lista, codigo=1, secao='Papel')
+        secao = ItemCritico.objects.create(lista=self.lista, codigo=2, secao='Big Bag')
+        item = ItemCritico.objects.create(lista=self.lista, codigo=3, secao='Big Bag', atencao_dias=15, excesso_dias=40)
+        self.assertEqual((ic.regra(lista, self.lista)['atencao_dias'], ic.regra(lista, self.lista)['excesso_dias']), (30, 90))
+        r = ic.regra(secao, self.lista)
+        self.assertEqual((r['atencao_dias'], r['excesso_dias'], r['origem_atencao'], r['origem_excesso']), (60, None, 'secao', 'secao'))
+        r = ic.regra(item, self.lista)
+        self.assertEqual((r['atencao_dias'], r['excesso_dias'], r['origem_atencao']), (15, 40, 'item'))
+
+    def test_situacao_usa_o_prazo_do_item(self):
+        df = a.preparar_itens(pd.DataFrame([item(5, 12, 40, 0)]), GRUPOS)
+        a.juntar_compras(df, {})
+        a.juntar_fotos(df, set())
+        ItemCritico.objects.create(lista=self.lista, codigo=5, secao='Big Bag')    # 40 dias < 60 da seção
+        d = ic.montar([self.lista], {0: df}, {0: mov((5, '2026-12-01', 30))}, HOJE)
+        it = d['listas'][0]['itens'][0]
+        self.assertEqual((it['cobertura_dias'], it['situacao'], it['sugestao']), (40, 'atencao', 20))
+
+    def test_api(self):
+        c = APIClient()
+        c.force_authenticate(self.gestor)
+        it = ItemCritico.objects.create(lista=self.lista, codigo=9)
+        url = f'/catalogos/erp/almoxarifado/criticos/itens/{it.pk}/'
+        self.assertEqual(c.patch(url, {'atencao_dias': 45, 'excesso_dias': 20}, format='json').status_code, 400)
+        r = c.patch(url, {'atencao_dias': 45, 'excesso_dias': ''}, format='json')
+        self.assertEqual((r.status_code, r.data['atencao_dias'], r.data['excesso_dias']), (200, 45, None))
+        url_l = f'/catalogos/erp/almoxarifado/criticos/listas/{self.lista.pk}/'
+        r = c.patch(url_l, {'regras_secao': {'Papel': {'atencao_dias': 20, 'excesso_dias': ''}, 'Vazia': {}}}, format='json')
+        self.assertEqual((r.status_code, r.data['regras_secao']), (200, {'Papel': {'atencao_dias': 20}}))
+        r = c.patch(url_l, {'regras_secao': {'Papel': {'atencao_dias': 50, 'excesso_dias': 40}}}, format='json')
+        self.assertEqual(r.status_code, 400)
