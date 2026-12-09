@@ -135,3 +135,46 @@ class ApiTests(TestCase):
         self.assertEqual((r.status_code, r.data['excesso_dias']), (200, 120))
         r = c.post('/catalogos/erp/almoxarifado/criticos/listas/', {'nome': 'Rolamentos', 'filial': 0}, format='json')
         self.assertEqual(r.status_code, 201)
+
+
+class EmbalagensResumoTests(SimpleTestCase):
+    from catalogos import embalagens_resumo as er
+
+    GRUPOS = pd.DataFrame([
+        {'GALMCOD': 1, 'GALMNOME': 'MATERIA PRIMA / EMBALAGEM', 'GALMGALMPAI': 0},
+        {'GALMCOD': 2, 'GALMNOME': 'EMBALAGEM', 'GALMGALMPAI': 1},
+        {'GALMCOD': 3, 'GALMNOME': 'PAPEL', 'GALMGALMPAI': 2},
+        {'GALMCOD': 4, 'GALMNOME': 'ARGAMASSA', 'GALMGALMPAI': 3},
+        {'GALMCOD': 5, 'GALMNOME': 'PALLETS (USADO)', 'GALMGALMPAI': 2},
+        {'GALMCOD': 6, 'GALMNOME': 'FILME STRECH', 'GALMGALMPAI': 2},
+        {'GALMCOD': 9, 'GALMNOME': 'EMBALAGEM', 'GALMGALMPAI': 8},     # outro "EMBALAGEM", fora da árvore
+    ])
+
+    def test_classifica_tipo_e_produto(self):
+        c = self.er.classificar(self.GRUPOS)
+        self.assertEqual(c[4], ('Papel', 'Argamassa'))
+        self.assertEqual(c[5], ('Palete', 'Geral'))
+        self.assertEqual(c[6], ('Filme Stretch', 'Geral'))
+        self.assertNotIn(9, c)
+
+    def test_montar_por_filial(self):
+        c = self.er.classificar(self.GRUPOS)
+        itens = pd.DataFrame([{'ESTQCOD': 10, 'ESTQNOME': 'SACO', 'ESTQGALM': 4, 'ESPSIGLA': 'UN'},
+                              {'ESTQCOD': 11, 'ESTQNOME': 'PALETE', 'ESTQGALM': 5, 'ESPSIGLA': 'PC'}])
+        baixas = pd.DataFrame([{'ESTQ': 10, 'FIL': 0, 'MES': 202601, 'QUANT': 100, 'CUSTO': 50},
+                               {'ESTQ': 11, 'FIL': 3, 'MES': 202601, 'QUANT': 2, 'CUSTO': 30},
+                               {'ESTQ': 10, 'FIL': 0, 'MES': 202501, 'QUANT': 100, 'CUSTO': 40}])
+        rec = {(202601, 0): 1000.0, (202601, 3): 100.0, (202501, 0): 800.0}
+        hoje = date(2026, 3, 10)
+        d = self.er.montar(baixas, itens, c, rec, 2026, hoje)
+        jan = d['meses'][12]
+        self.assertEqual((jan['custo'], jan['receita']), (80.0, 1100.0))
+        self.assertIsNone(d['meses'][15]['custo'])                      # abril/26 ainda não chegou
+        self.assertTrue(d['meses'][14]['aberto'])
+        self.assertEqual(d['totais']['comparavel']['ate_mes'], 2)
+        self.assertEqual(d['top_itens'][0]['unitario'], 0.5)
+        m = self.er.montar(baixas, itens, c, rec, 2026, hoje, filial=0)
+        self.assertEqual(m['meses'][12]['pct'], 5.0)                     # 50 ÷ 1000 — receita só da Matriz
+        self.assertEqual(m['por_tipo'][0]['variacao'], 25.0)            # 50 × 40 no mesmo período
+        f = self.er.por_filial(baixas, rec, 2026, {0: 'Matriz', 3: 'ATM'})
+        self.assertEqual([(x['nome'], x['pct']) for x in f], [('Matriz', 5.0), ('ATM', 30.0)])

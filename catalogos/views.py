@@ -1460,3 +1460,26 @@ def almoxarifado_criticos_lista(request, pk):
         return Response({'erro': msg}, status=status.HTTP_400_BAD_REQUEST)
     lista.save()
     return Response(itens_criticos.lista_dict(lista))
+
+
+@api_view(['GET'])
+def almoxarifado_criticos_embalagens(request):
+    """Resumo das embalagens: custo das baixas do grupo EMBALAGEM ÷ receita bruta, mês a mês (?ano, ?filial)."""
+    from . import embalagens_resumo
+
+    erro = _almox_acesso(request, tela='criticos')
+    if erro:
+        return erro
+    try:
+        ano = int(request.query_params.get('ano') or 0) or None
+        f = request.query_params.get('filial')
+        filial = int(f) if f not in (None, '', 'todas') else None
+    except ValueError:
+        return Response({'erro': 'Parâmetros inválidos.'}, status=status.HTTP_400_BAD_REQUEST)
+    if ano and not 2015 <= ano <= 2100:
+        return Response({'erro': 'Ano inválido.'}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        return Response(embalagens_resumo.resumo(ano, filial))
+    except Exception as exc:
+        logger.exception('resumo das embalagens')
+        return Response({'erro': f'Falha na consulta ao SGA: {exc}'}, status=status.HTTP_502_BAD_GATEWAY)
