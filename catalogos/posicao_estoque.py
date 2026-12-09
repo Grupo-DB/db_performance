@@ -17,8 +17,8 @@ por item); a coluna avisa.
 
 CUSTO INVÁLIDO (09/12/2026): o custo médio dos FABRICADOS (QESTQTIPO 1, 39 linhas na matriz) estragou no SGA
 com o saldo negativo — há −168.707, 2e8, 1e150 por saco. Os válidos vão até ~R$ 152 (cal). Regra: custo
-negativo, ou acima de R$ 1.000 por unidade num fabricado, ou acima do teto geral (CUSTO_UNITARIO_MAX) vira
-vazio e não entra no total; o item é marcado (`custo_invalido`). Almoxarifado (tipo 0) tem peça legítima de
+negativo, ou acima de R$ 1.000 por unidade num fabricado, ou acima do teto geral (CUSTO_UNITARIO_MAX) marca o item
+(`custo_invalido`). Desde 09/12/2026 (pedido do usuário) o custo ENTRA no total, igual ao SGA — a tela só avisa. Almoxarifado (tipo 0) tem peça legítima de
 R$ 26 mil, por isso o teto baixo é só dos fabricados.
 """
 from __future__ import annotations
@@ -179,7 +179,6 @@ def agrupar(df: pd.DataFrame) -> pd.DataFrame:
     fabricado = (pd.to_numeric(d['TIPO'], errors='coerce') == 1) if 'TIPO' in d else False
     d['CUSTO_INVALIDO'] = ((d['CUSTO'] < 0) | (d['CUSTO'] > ax.CUSTO_UNITARIO_MAX)
                            | (fabricado & (d['CUSTO'] > CUSTO_FABRICADO_MAX)))
-    d.loc[d['CUSTO_INVALIDO'], 'CUSTO'] = float('nan')
     d['TOTAL'] = d['ESTOQUE'] * d['CUSTO']
     d['NEGATIVO'] = d['ESTOQUE'] < 0
     g = d.groupby(COLUNAS_GRUPO, dropna=False, sort=False).agg(
@@ -264,6 +263,8 @@ def posicao(filial: int | None, dia: date | None, galm: int | None = None, item:
             'negativos': int(g['NEGATIVO'].sum()) if len(g) else 0,
             'com_baixa_pendente': int((g['BAIXA_PENDENTE'].fillna(0) != 0).sum()) if len(g) else 0,
             'custo_invalido': int(g['CUSTO_INVALIDO'].sum()) if len(g) else 0,
+            # referência: o mesmo total sem os itens de custo inválido (o total oficial é o do SGA, com eles)
+            'valor_sem_invalidos': round(float(g.loc[~g['CUSTO_INVALIDO'], 'TOTAL'].sum(min_count=1) or 0), 2) if len(g) else 0.0,
         },
         'grupos': opcoes_grupos(nos),
         'locais': locais,

@@ -64,12 +64,19 @@ class AgruparTest(SimpleTestCase):
         self.assertFalse(g.loc[3, 'CUSTO_INVALIDO'])
         self.assertFalse(g.loc[4, 'CUSTO_INVALIDO'])   # peça cara do almoxarifado é legítima
 
-    def test_custo_lixo_do_sga_vira_vazio(self):
-        g = pe.agrupar(pd.DataFrame([_linha(1, 'X', custo=3e151), _linha(2, 'Y', custo=5)]))
+    def test_custo_lixo_entra_no_total_como_no_sga(self):
+        g = pe.agrupar(pd.DataFrame([_linha(1, 'X', estoque=10, custo=-3.0, tipo=1), _linha(2, 'Y', custo=5)]))
         x = g.set_index('ESTQCOD')
-        self.assertTrue(pd.isna(x.loc[1, 'TOTAL']))
-        self.assertTrue(x.loc[1, 'CUSTO_INVALIDO'])
-        self.assertEqual(g['TOTAL'].sum(min_count=1), 50)
+        self.assertTrue(x.loc[1, 'CUSTO_INVALIDO'])       # marcado na tela…
+        self.assertEqual(x.loc[1, 'TOTAL'], -30)          # …mas soma, igual ao relatório do SGA
+        self.assertEqual(g['TOTAL'].sum(min_count=1), 20)
+
+    def test_totais_trazem_o_valor_sem_os_invalidos(self):
+        df = pd.DataFrame([_linha(1, 'X', estoque=10, custo=-3.0, tipo=1), _linha(2, 'Y', custo=5)])
+        with mock.patch.object(pe, '_linhas', return_value=df), mock.patch.object(pe, '_grupos_df', return_value=GRUPOS), \
+                mock.patch.object(pe.ax, 'filiais', return_value=[]):
+            t = pe.posicao(0, None)['totais']
+        self.assertEqual((t['valor'], t['valor_sem_invalidos'], t['custo_invalido']), (20.0, 50.0, 1))
 
 
 class FiltrarTest(SimpleTestCase):
