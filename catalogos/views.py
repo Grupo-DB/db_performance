@@ -772,6 +772,8 @@ GRUPOS_SUPRIMENTOS_TELA = {
     'pecas': _GRUPOS_SUPRIMENTOS_BASE | {'comprasComprador', 'comprasOficina'},
     # 08/12/2026: Itens críticos (as planilhas de acompanhamento do almoxarifado).
     'criticos': _GRUPOS_SUPRIMENTOS_BASE | {'comprasComprador', 'comprasAlmoxarife'},
+    # 09/12/2026: Posição do Estoque (relatório 02.1 do SGA).
+    'posicao': _GRUPOS_SUPRIMENTOS_BASE | {'comprasComprador', 'comprasAlmoxarife'},
 }
 # Qualquer tela (ex.: foto do item, usada na Visão Geral, no Catálogo e nos Insumos). O chefe de setor
 # (26/11/2026) entra aqui só pela foto: o Insumos dele passa por _insumos_contexto (só os painéis dele).
@@ -1571,6 +1573,39 @@ def almoxarifado_criticos_grupos(request):
     except Exception as exc:
         logger.exception('itens críticos: grupos do SGA')
         return Response({'erro': f'Falha na consulta ao SGA: {exc}'}, status=status.HTTP_502_BAD_GATEWAY)
+
+
+@api_view(['GET'])
+def almoxarifado_posicao(request):
+    """Posição do Estoque (relatório 02.1 do SGA): ?filial=0|1|3|5|todas &data=AAAA-MM-DD &grupo= &item=
+    &local= &negativo=1 &ordem=grupo,nome,codigo."""
+    from . import posicao_estoque
+
+    erro = _almox_acesso(request, tela='posicao')
+    if erro:
+        return erro
+    q = request.query_params
+    filial, erro = _almox_filial(q.get('filial'))
+    if erro:
+        return erro
+    dia = None
+    if q.get('data'):
+        try:
+            dia = _cat_data(q.get('data'))
+        except ValueError:
+            return Response({'erro': 'Data inválida (use AAAA-MM-DD).'}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        grupo = int(q.get('grupo')) if q.get('grupo') else None
+    except ValueError:
+        return Response({'erro': 'Grupo inválido.'}, status=status.HTTP_400_BAD_REQUEST)
+    ordem = [o for o in (q.get('ordem') or '').split(',') if o in posicao_estoque.ORDENS]
+    try:
+        dados = posicao_estoque.posicao(filial, dia, galm=grupo, item=q.get('item') or '', local=q.get('local') or '',
+                                        negativo=q.get('negativo') in ('1', 'true', 'sim'), ordem=ordem)
+    except Exception as exc:
+        logger.exception('posição do estoque')
+        return Response({'erro': f'Falha na consulta ao SGA: {exc}'}, status=status.HTTP_502_BAD_GATEWAY)
+    return Response(dados)
 
 
 @api_view(['GET'])
