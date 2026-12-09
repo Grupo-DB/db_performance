@@ -280,26 +280,41 @@ def pedidos_matriz(repcods: list[int], desde: date) -> list[dict]:
     return saida
 
 
-def cargas_periodo(inicio: date, fim: date, repcods: list[int], cliente_destino: int, todas: bool = False) -> list[dict]:
+# Lotação de referência do veículo da carga (CARFTVEIC → TIPOVEICULO), em t. O SGA não guarda a lotação; estes
+# valores saem das cargas de jun–dez/2026: carreta com mediana 30,9 t (as transferências saem com 32 t) e
+# caminhão com mediana 15 t e p90 18 t.
+LOTACAO_T = {1: 32.0, 2: 18.0}
+
+
+def cargas_periodo(inicio: date | None, fim: date | None, repcods: list[int], cliente_destino: int, todas: bool = False,
+                   carga: int | None = None) -> list[dict]:
     """
     Cargas compostas da matriz no período (aba CARREGAMENTO): descrição,
     motorista, clientes e peso. Por padrão só as que levam pedido da equipe ou
     transferência para a filial.
     """
-    linhas = erp._rows("""
+    if carga is not None:
+        filtro, params = 'F.CARFCOD = :carga', {'carga': int(carga)}
+    else:
+        filtro, params = 'F.CARFDATA >= :ini AND F.CARFDATA < :fim', {'ini': inicio, 'fim': fim + timedelta(days=1)}
+    linhas = erp._rows(f"""
         SELECT F.CARFCOD carga, F.CARFDESC descricao, F.CARFDATA data, F.CARFSIT sit, M.MOTNOME motorista,
-               N.NFCOD nota, N.NFSIT nf_sit, N.NFCLI cliente_cod, C.CLINOME razao, C.CLINOMEFANT fantasia,
+               F.CARFTVEIC tveic, TV.TVEICNOME veiculo, F.CARFPLACA placa, IC.ICARFSEQ seq,
+               N.NFCOD nota, N.NFNUM nf_num, N.NFPED pedido, N.NFSIT nf_sit, N.NFCLI cliente_cod,
+               C.CLINOME razao, C.CLINOMEFANT fantasia, CI.CIDNOME cidade,
                N.NFREP repcod, N.NFPESOTOT peso, N.NFFIL filial,
                (SELECT SUM(I.INFQUANT) FROM ITEMNOTAFISCAL I WHERE I.INFNFCOD = N.NFCOD) volumes
         FROM CARGAFRAC F
         LEFT JOIN MOTORISTA M ON M.MOTCOD = F.CARFMOT AND F.CARFMOT > 0
+        LEFT JOIN TIPOVEICULO TV ON TV.TVEICCOD = F.CARFTVEIC
         JOIN ITEMCARGAFRAC IC ON IC.ICARFCARF = F.CARFCOD
         JOIN NOTAFISCAL N ON N.NFCOD = IC.ICARFNFCOD
         JOIN CLIENTE C ON C.CLICOD = N.NFCLI
-        WHERE F.CARFDATA >= :ini AND F.CARFDATA < :fim AND N.NFEMP = :emp AND N.NFFIL = 0
+        LEFT JOIN CIDADE CI ON CI.CIDCOD = C.CLICIDADE
+        WHERE {filtro} AND N.NFEMP = :emp AND N.NFFIL = 0
           AND (N.NFSIT = 1 OR (N.NFSIT = 0 AND N.NFNUM < 0))
-        ORDER BY F.CARFDATA, F.CARFCOD
-    """, emp=erp.EMPRESA, ini=inicio, fim=fim + timedelta(days=1))
+        ORDER BY F.CARFDATA, F.CARFCOD, IC.ICARFSEQ
+    """, emp=erp.EMPRESA, **params)
     reps = set(erp._inteiros(repcods))
     cargas: dict[int, dict] = {}
     for l in linhas:
@@ -310,8 +325,23 @@ def cargas_periodo(inicio: date, fim: date, repcods: list[int], cliente_destino:
                 'encerrada': l['sit'] == 1, 'motorista': (l['motorista'] or '').strip(),
                 'clientes': [], 'peso_t': 0.0, 'volumes': 0.0, 'transferencia': False, 'da_equipe': False,
                 'faturada': True,
+                'veiculo': (l['veiculo'] or '').strip().capitalize(),
+                'lotacao_t': LOTACAO_T.get(l['tveic'], LOTACAO_T[2]),
+                'placa': (l['placa'] or '').strip(),
+                'entregas': [],
             }
         nome = _nome_cliente(l['fantasia'], l['razao'])
+        transf = l['cliente_cod'] == cliente_destino
+        c['entregas'].append({
+            'seq': l['seq'] or len(c['entregas']) + 1, 'nota_cod': l['nota'],
+            # nota emitida: número da NF; ainda carregamento (NFNUM negativo): número do carregamento
+            'nota': l['nf_num'] if l['nf_sit'] == 1 else None,
+            'carregamento': abs(l['nf_num']) if l['nf_sit'] == 0 else None,
+            'pedido': l['pedido'] or None, 'cliente_cod': l['cliente_cod'], 'cliente': nome,
+            'cidade': (l['cidade'] or '').strip(), 'peso_t': round(float(l['peso'] or 0), 3),
+            'volumes': round(float(l['volumes'] or 0), 1), 'faturada': l['nf_sit'] == 1,
+            'transferencia': transf, 'da_equipe': l['repcod'] in reps,
+        })
         if l['cliente_cod'] == cliente_destino:
             c['transferencia'] = True
         elif nome not in c['clientes']:
@@ -321,7 +351,7 @@ def cargas_periodo(inicio: date, fim: date, repcods: list[int], cliente_destino:
         c['volumes'] = round(c['volumes'] + float(l['volumes'] or 0), 1)
         c['faturada'] = c['faturada'] and l['nf_sit'] == 1
     saida = list(cargas.values())
-    if not todas:
+    if not todas and carga is None:
         saida = [c for c in saida if c['da_equipe'] or c['transferencia']]
     return saida
 
@@ -374,3 +404,24 @@ def clientes_da_equipe(repcods: list[int], desde: date) -> list[dict]:
             'cidade': (l['cidade'] or '').strip(), 'vendedor': (l['vendedor'] or '').strip(),
         }
     return sorted(vistos.values(), key=lambda c: c['cliente'])
+
+
+def itens_carga(carga: int) -> dict[int, list[dict]]:
+    """Produtos de cada nota/carregamento de uma carga composta: {NFCOD: [{codigo, produto, quantidade, peso_kg}]}."""
+    linhas = erp._rows("""
+        SELECT I.INFNFCOD nota, I.INFESTQ codigo, E.ESTQNOME produto, SUM(I.INFQUANT) quantidade,
+               SUM(I.INFQUANT * I.INFPESO) peso_kg
+        FROM ITEMCARGAFRAC IC
+        JOIN ITEMNOTAFISCAL I ON I.INFNFCOD = IC.ICARFNFCOD
+        LEFT JOIN ESTOQUE E ON E.ESTQCOD = I.INFESTQ
+        WHERE IC.ICARFCARF = :carga
+        GROUP BY I.INFNFCOD, I.INFESTQ, E.ESTQNOME
+        ORDER BY I.INFNFCOD, SUM(I.INFQUANT * I.INFPESO) DESC
+    """, carga=int(carga))
+    saida: dict[int, list[dict]] = defaultdict(list)
+    for l in linhas:
+        saida[l['nota']].append({
+            'codigo': l['codigo'], 'produto': (l['produto'] or '').strip(),
+            'quantidade': round(float(l['quantidade'] or 0), 2), 'peso_kg': round(float(l['peso_kg'] or 0), 1),
+        })
+    return dict(saida)

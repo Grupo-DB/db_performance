@@ -19,7 +19,7 @@ from . import erp_filial, regras, sincronizacao
 from .models import (FILIAL_MPA, AnotacaoMatriz, AvisoReajuste, CapacidadeCarregamento, CargaAvulsa, ConfigFilial,
                      FormaEntrega, FreteCidade, InfoEntregaCliente, ItemProgramacao, MovimentoEstoque, Motorista,
                      NotaIgnorada, PrecoTabela, ProdutoFilial, Programacao, Reajuste, nome_usuario)
-from .serializers import fotos_dos_produtos
+from .serializers import fotos_dos_produtos, fotos_por_codigo
 from .serializers import (AnotacaoMatrizSerializer, AvisoReajusteSerializer, CargaAvulsaSerializer,
                           ConfigFilialSerializer, FormaEntregaSerializer, FreteCidadeSerializer,
                           InfoEntregaClienteSerializer, MovimentoEstoqueSerializer, MotoristaSerializer,
@@ -948,6 +948,26 @@ class MatrizCargasView(APIView):
             'capacidade_padrao': config.carregamento_capacidade_dia,
             'carregamento': regras.carregamento_por_dia(dias, cargas, avulsas, capacidades, config.carregamento_capacidade_dia),
         })
+
+
+class MatrizCargaDetalheView(APIView):
+    """Produtos de cada entrega de uma carga composta (esquema de montagem), com a foto do produto quando houver."""
+    permission_classes = [PodeUsar]
+
+    def get(self, request, carga):
+        config = _config(_filial(request))
+        try:
+            cabecalho = erp_filial.cargas_periodo(None, None, config.repcods_equipe or [], config.cliente_sga_destino,
+                                                  carga=carga)
+            itens = erp_filial.itens_carga(carga)
+        except Exception as exc:
+            return _erro_sga(exc)
+        fotos = fotos_por_codigo()
+        for lista in itens.values():
+            for i in lista:
+                f = fotos.get(i['codigo'])
+                i['miniatura'] = f['miniatura'] if f else None
+        return Response({'carga': cabecalho[0] if cabecalho else None, 'itens': {str(k): v for k, v in itens.items()}})
 
 
 class MatrizCapacidadeView(APIView):

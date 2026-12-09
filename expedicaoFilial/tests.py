@@ -499,6 +499,22 @@ class PrecosReajusteCarregamentoTest(Base):
         self.assertEqual(r.data['carregamento'][0]['sobra'], 2250)
         self.assertEqual(r.data['avulsas'][0]['descricao'], 'CIMENTO')
 
+    def test_esquema_da_carga_traz_produtos_com_foto(self):
+        from pedidosVenda.models import FotoProduto
+        FotoProduto.objects.create(codigos=[2743], imagem='pedidosVenda/produtos/c.jpg', miniatura='pedidosVenda/produtos/c_mini.jpg')
+        itens = {435672: [{'codigo': 2743, 'produto': 'CAL HIDRATADA', 'quantidade': 400.0, 'peso_kg': 8000.0},
+                          {'codigo': 1, 'produto': 'OUTRO', 'quantidade': 10.0, 'peso_kg': 200.0}]}
+        cab = [{'carga': 51945, 'descricao': 'SAO LEOPOLDO', 'entregas': []}]
+        with mock.patch('expedicaoFilial.erp_filial.itens_carga', return_value=itens), \
+                mock.patch('expedicaoFilial.erp_filial.cargas_periodo', return_value=cab) as cp:
+            r = self.c.get('/expedicaoFilial/matriz/cargas/51945/')
+        self.assertEqual(cp.call_args.kwargs['carga'], 51945)
+        self.assertEqual(r.data['carga']['descricao'], 'SAO LEOPOLDO')
+        self.assertEqual(r.status_code, 200)
+        lista = r.data['itens']['435672']
+        self.assertEqual(lista[0]['miniatura'], '/media/pedidosVenda/produtos/c_mini.jpg')
+        self.assertIsNone(lista[1]['miniatura'])
+
 
 class ComandoPrecosTest(TestCase):
     def test_carrega_tabela_e_aviso(self):

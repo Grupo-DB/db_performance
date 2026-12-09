@@ -26,6 +26,23 @@ def url_imagem(produto, request=None):
     return f'/media/{produto.imagem.name}' if produto.imagem else None
 
 
+def fotos_por_codigo() -> dict[int, dict]:
+    """Fotos do catálogo do Comercial (pedidosVenda.FotoProduto) por ESTQCOD: {codigo: {imagem, miniatura}}."""
+    from pedidosVenda.models import FotoProduto
+
+    out = {}
+    for f in FotoProduto.objects.all():
+        if not f.imagem:
+            continue
+        foto = {'imagem': f'/media/{f.imagem.name}', 'miniatura': f'/media/{(f.miniatura or f.imagem).name}'}
+        for c in f.codigos or []:
+            try:
+                out[int(c)] = foto
+            except (TypeError, ValueError):
+                continue
+    return out
+
+
 def fotos_dos_produtos(produtos) -> dict[int, dict]:
     """Foto de cada produto da filial: a enviada aqui; senão a do catálogo do Comercial (pedidosVenda.FotoProduto) por
     código do SGA — 34 dos 37 produtos da MPA já têm lá (09/12/2026)."""

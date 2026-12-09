@@ -3,7 +3,7 @@ from rest_framework.routers import DefaultRouter
 
 from .views import (AgendaView, AvisoReajusteViewSet, CargaAvulsaViewSet, MatrizCapacidadeView, PrecoTabelaViewSet,
                     ReajusteViewSet, ConfigView, DemandaView, ErpView, EstoqueView, EuView, FormaEntregaViewSet,
-                    FreteCidadeViewSet, InfoEntregaViewSet, MatrizAnotacaoView, MatrizCargasView, MatrizPedidosView,
+                    FreteCidadeViewSet, InfoEntregaViewSet, MatrizAnotacaoView, MatrizCargaDetalheView, MatrizCargasView, MatrizPedidosView,
                     MotoristaViewSet, MovimentoEstoqueViewSet, ProdutoFilialViewSet, ProgramacaoViewSet,
                     RetiraView, TransferenciaAcaoView, TransferenciasView)
 
@@ -33,5 +33,6 @@ urlpatterns = [
     path('matriz/pedidos/', MatrizPedidosView.as_view(), name='expfil-matriz-pedidos'),
     path('matriz/pedidos/<int:pedido>/', MatrizAnotacaoView.as_view(), name='expfil-matriz-anotacao'),
     path('matriz/cargas/', MatrizCargasView.as_view(), name='expfil-matriz-cargas'),
+    path('matriz/cargas/<int:carga>/', MatrizCargaDetalheView.as_view(), name='expfil-matriz-carga'),
     path('matriz/capacidade/', MatrizCapacidadeView.as_view(), name='expfil-matriz-capacidade'),
 ] + router.urls
