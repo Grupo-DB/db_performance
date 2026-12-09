@@ -499,6 +499,41 @@ class PrecosReajusteCarregamentoTest(Base):
         self.assertEqual(r.data['carregamento'][0]['sobra'], 2250)
         self.assertEqual(r.data['avulsas'][0]['descricao'], 'CIMENTO')
 
+    def test_lotacao_vem_da_configuracao(self):
+        cfg = ConfigFilial.objects.get_or_create(filial=1)[0]
+        cfg.lotacao_carreta_t, cfg.lotacao_caminhao_t = Decimal('30'), Decimal('14.5')
+        cfg.save()
+        with mock.patch('expedicaoFilial.erp_filial.cargas_periodo', return_value=[]) as cp:
+            self.c.get('/expedicaoFilial/matriz/cargas/?inicio=2026-12-01&fim=2026-12-02')
+        self.assertEqual(cp.call_args.kwargs['lotacoes'], {1: 30.0, 2: 14.5})
+
+    def test_carga_avulsa_guarda_veiculo(self):
+        r = self.c.post('/expedicaoFilial/cargas-avulsas/', {'data': '2026-12-01', 'descricao': 'cimento', 'volumes': 750,
+                                                            'veiculo': 'caminhao'})
+        self.assertEqual((r.status_code, r.data['veiculo']), (201, 'caminhao'), r.data)
+
+    def test_foto_do_produto_pelo_esquema(self):
+        import io, shutil, tempfile
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.test import override_settings
+        from pedidosVenda.models import FotoProduto
+        pasta = tempfile.mkdtemp()
+        try:
+            with override_settings(MEDIA_ROOT=pasta):
+                buf = io.BytesIO()
+                Image.new('RGB', (1200, 900), (10, 120, 200)).save(buf, 'JPEG')
+                foto = lambda: SimpleUploadedFile('bag.jpg', buf.getvalue(), content_type='image/jpeg')
+                url = '/expedicaoFilial/matriz/foto-produto/'
+                self.assertEqual(self.c.post(url, {'codigo': 9001, 'arquivo': foto()}, format='multipart').status_code, 403)
+                r = self.g.post(url, {'codigo': 9001, 'descricao': 'BIG BAG', 'arquivo': foto()}, format='multipart')
+                self.assertEqual(r.status_code, 200, r.data)
+                self.assertEqual(FotoProduto.objects.get().codigos, [9001])
+                r2 = self.g.post(url, {'codigo': 9001, 'arquivo': foto()}, format='multipart')  # troca a mesma
+                self.assertEqual((r2.status_code, FotoProduto.objects.count()), (200, 1))
+        finally:
+            shutil.rmtree(pasta, ignore_errors=True)
+
     def test_esquema_da_carga_traz_produtos_com_foto(self):
         from pedidosVenda.models import FotoProduto
         FotoProduto.objects.create(codigos=[2743], imagem='pedidosVenda/produtos/c.jpg', miniatura='pedidosVenda/produtos/c_mini.jpg')

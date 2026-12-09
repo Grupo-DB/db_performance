@@ -934,7 +934,7 @@ class MatrizCargasView(APIView):
             fim = inicio + timedelta(days=31)
         try:
             cargas = erp_filial.cargas_periodo(inicio, fim, config.repcods_equipe or [], config.cliente_sga_destino,
-                                               todas=request.query_params.get('todas') == '1')
+                                               todas=request.query_params.get('todas') == '1', lotacoes=_lotacoes(config))
         except Exception as exc:
             return _erro_sga(exc)
         avulsas = list(CargaAvulsa.objects.filter(filial=filial, data__gte=inicio, data__lte=fim))
@@ -950,6 +950,42 @@ class MatrizCargasView(APIView):
         })
 
 
+def _lotacoes(config) -> dict[int, float]:
+    """CARFTVEIC → lotação (t) configurada: 1 carreta, 2 caminhão."""
+    return {1: float(config.lotacao_carreta_t), 2: float(config.lotacao_caminhao_t)}
+
+
+class MatrizFotoProdutoView(APIView):
+    """
+    Gestor da filial põe/troca a foto de um produto do SGA direto do esquema da carga. A foto vai para o catálogo
+    do Comercial (pedidosVenda.FotoProduto), o mesmo que o Estoque e o pedido usam.
+    """
+    permission_classes = [GestorEscreve]
+
+    def post(self, request):
+        from pedidosVenda.models import FotoProduto
+        from pedidosVenda.serializers import FotoProdutoSerializer
+
+        try:
+            codigo = int(request.data.get('codigo'))
+        except (TypeError, ValueError):
+            return Response({'detail': 'Informe o código do produto.'}, status=400)
+        arquivo = request.FILES.get('arquivo')
+        if not arquivo:
+            return Response({'detail': 'Envie a foto.'}, status=400)
+        if arquivo.size > 15 * 1024 * 1024:
+            return Response({'detail': 'Foto acima de 15 MB.'}, status=400)
+        atual = next((f for f in FotoProduto.objects.all() if codigo in [int(c) for c in f.codigos or []]), None)
+        dados = {'arquivo': arquivo}
+        if atual is None:
+            dados.update(codigos=[codigo], descricao=(request.data.get('descricao') or '')[:150])
+        ser = FotoProdutoSerializer(atual, data=dados, partial=atual is not None, context={'request': request})
+        ser.is_valid(raise_exception=True)
+        foto = ser.save(enviado_por=request.user)
+        return Response({'codigo': codigo, 'imagem': f'/media/{foto.imagem.name}',
+                         'miniatura': f'/media/{(foto.miniatura or foto.imagem).name}'})
+
+
 class MatrizCargaDetalheView(APIView):
     """Produtos de cada entrega de uma carga composta (esquema de montagem), com a foto do produto quando houver."""
     permission_classes = [PodeUsar]
@@ -958,7 +994,7 @@ class MatrizCargaDetalheView(APIView):
         config = _config(_filial(request))
         try:
             cabecalho = erp_filial.cargas_periodo(None, None, config.repcods_equipe or [], config.cliente_sga_destino,
-                                                  carga=carga)
+                                                  carga=carga, lotacoes=_lotacoes(config))
             itens = erp_filial.itens_carga(carga)
         except Exception as exc:
             return _erro_sga(exc)

@@ -64,6 +64,9 @@ class ConfigFilial(models.Model):
     tabela_vigencia = models.DateField(null=True, blank=True)
     # Aba CARREGAMENTO: quanto a matriz carrega por dia (sacos/volumes) para a equipe.
     carregamento_capacidade_dia = models.PositiveIntegerField(default=3000)
+    # Lotação de referência dos veículos das cargas da matriz (o SGA não guarda): esquema de montagem e barras.
+    lotacao_carreta_t = models.DecimalField(max_digits=5, decimal_places=1, default=Decimal('32'))
+    lotacao_caminhao_t = models.DecimalField(max_digits=5, decimal_places=1, default=Decimal('18'))
     atualizado_em = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -368,6 +371,8 @@ class CargaAvulsa(models.Model):
     descricao = models.CharField(max_length=120)
     motorista = models.CharField(max_length=60, blank=True, default='')
     volumes = models.DecimalField(max_digits=10, decimal_places=1, default=0)
+    veiculo = models.CharField(max_length=10, blank=True, default='',
+                               choices=[('', '—'), ('carreta', 'Carreta'), ('caminhao', 'Caminhão')])
     observacao = models.CharField(max_length=255, blank=True, default='')
     criado_em = models.DateTimeField(auto_now_add=True)
     criado_por = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,

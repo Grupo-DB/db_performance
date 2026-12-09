@@ -280,14 +280,14 @@ def pedidos_matriz(repcods: list[int], desde: date) -> list[dict]:
     return saida
 
 
-# Lotação de referência do veículo da carga (CARFTVEIC → TIPOVEICULO), em t. O SGA não guarda a lotação; estes
-# valores saem das cargas de jun–dez/2026: carreta com mediana 30,9 t (as transferências saem com 32 t) e
+# Lotação de referência do veículo da carga (CARFTVEIC → TIPOVEICULO), em t. O SGA não guarda a lotação; o padrão
+# vem das cargas de jun–dez/2026 e a filial ajusta em Cadastros → Configurações (lotacao_carreta_t/_caminhao_t): carreta com mediana 30,9 t (as transferências saem com 32 t) e
 # caminhão com mediana 15 t e p90 18 t.
 LOTACAO_T = {1: 32.0, 2: 18.0}
 
 
 def cargas_periodo(inicio: date | None, fim: date | None, repcods: list[int], cliente_destino: int, todas: bool = False,
-                   carga: int | None = None) -> list[dict]:
+                   carga: int | None = None, lotacoes: dict[int, float] | None = None) -> list[dict]:
     """
     Cargas compostas da matriz no período (aba CARREGAMENTO): descrição,
     motorista, clientes e peso. Por padrão só as que levam pedido da equipe ou
@@ -326,7 +326,7 @@ def cargas_periodo(inicio: date | None, fim: date | None, repcods: list[int], cl
                 'clientes': [], 'peso_t': 0.0, 'volumes': 0.0, 'transferencia': False, 'da_equipe': False,
                 'faturada': True,
                 'veiculo': (l['veiculo'] or '').strip().capitalize(),
-                'lotacao_t': LOTACAO_T.get(l['tveic'], LOTACAO_T[2]),
+                'lotacao_t': (lotacoes or LOTACAO_T).get(l['tveic'], (lotacoes or LOTACAO_T)[2]),
                 'placa': (l['placa'] or '').strip(),
                 'entregas': [],
             }

@@ -386,7 +386,7 @@ class CapacidadeCarregamentoSerializer(serializers.ModelSerializer):
 class CargaAvulsaSerializer(serializers.ModelSerializer):
     class Meta:
         model = CargaAvulsa
-        fields = ['id', 'filial', 'data', 'descricao', 'motorista', 'volumes', 'observacao']
+        fields = ['id', 'filial', 'data', 'descricao', 'motorista', 'volumes', 'veiculo', 'observacao']
         read_only_fields = ['filial']
 
     def validate_descricao(self, valor):
