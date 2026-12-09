@@ -85,6 +85,8 @@ def consumo_por_item(mov: pd.DataFrame, hoje: date, base_dias: int) -> dict[int,
             # Devolução maior que a saída no período deixaria negativo: conta como zero.
             'janelas': {n: max(0.0, round(float(g.CONS_Q[idade < n].sum()), 3)) for n in JANELAS},
             'base': max(0.0, round(float(g.CONS_Q[idade < base_dias].sum()), 3)),
+            # valor (R$) do consumo no período da média — soma de seção com unidades diferentes
+            'base_valor': max(0.0, round(float(g.CONS_V[idade < base_dias].sum()), 2)) if 'CONS_V' in g else 0.0,
         }
     return out
 
@@ -142,6 +144,7 @@ def montar_item(it, r, cons: dict | None, lista) -> dict:
         'consumo_janelas': {str(n): _n((cons.get('janelas') or {}).get(n)) for n in JANELAS},
         'media_mensal': round(cons_dia * 30, 3),
         'consumo_dia': round(cons_dia, 4),
+        'consumo_dia_valor': round(_n(cons.get('base_valor')) / lista.base_dias, 4) if lista.base_dias else 0.0,
         'cobertura_dias': cobertura,
         'situacao': sit,
         'regra': rg,
@@ -168,6 +171,52 @@ def contar(itens: list[dict]) -> dict:
     return c
 
 
+TETO_GRUPO_DIAS = 365
+
+
+def grupos_secao(itens: list[dict], lista) -> list[dict]:
+    """Cobertura de cada seção somada: estoque da seção ÷ consumo diário da seção, com os prazos da seção.
+    Mesma unidade: em quantidade. Unidades diferentes (saco UN + palete PC): em valor — estoque em R$ ÷ consumo em R$/dia.
+    Itens "não comprar" e os que não existem no SGA ficam fora; cada item conta no máximo 1 ano do próprio consumo."""
+    regras = getattr(lista, 'regras_secao', None) or {}
+    ordem: list[str] = []
+    por: dict[str, list[dict]] = {}
+    for i in itens:
+        if i['secao'] not in por:
+            ordem.append(i['secao'])
+            por[i['secao']] = []
+        por[i['secao']].append(i)
+    out = []
+    for sec in ordem:
+        if not sec:
+            continue
+        conta = [i for i in por[sec] if not i['nao_comprar'] and i['existe']]
+        unidades = sorted({i['unidade'] for i in conta if i['unidade']})
+        r = regras.get(sec) or {}
+        atencao = int(r.get('atencao_dias') or lista.atencao_dias)
+        excesso = (int(r['excesso_dias']) or None) if r.get('excesso_dias') is not None else lista.excesso_dias
+        g = {'secao': sec, 'itens': len(por[sec]), 'somados': len(conta), 'unidade': unidades[0] if len(unidades) == 1 else '',
+             'unidades_mistas': len(unidades) > 1, 'atencao_dias': atencao, 'excesso_dias': excesso,
+             'base': None, 'saldo': None, 'consumo_dia': None, 'cobertura_dias': None, 'situacao': None,
+             'alertas': sum(1 for i in por[sec] if i['situacao'] in ('sem_estoque', 'atencao'))}
+        if conta:
+            if len(unidades) <= 1:
+                pares = [(i['saldo'], i['consumo_dia']) for i in conta]
+                g['base'] = 'quantidade'
+            else:
+                pares = [(i['valor'], i.get('consumo_dia_valor') or 0.0) for i in conta]
+                g['base'] = 'valor'
+            # Cada item entra com no máximo 1 ano do próprio consumo: sobra de um item (ou estoque parado,
+            # sem consumo) não "cobre" os outros zerados.
+            saldo = sum(min(max(0.0, est), dia * TETO_GRUPO_DIAS) for est, dia in pares)
+            cons = sum(dia for _, dia in pares)
+            cob = round(saldo / cons, 1) if cons > 0 else None
+            g.update(saldo=round(saldo, 3), consumo_dia=round(cons, 4), cobertura_dias=cob,
+                     situacao=situacao(saldo, cons, cob, atencao, excesso, False))
+        out.append(g)
+    return out
+
+
 def montar(listas, df_por_filial: dict, mov_por_filial: dict, hoje: date) -> dict:
     out = []
     for lista in listas:
@@ -176,7 +225,7 @@ def montar(listas, df_por_filial: dict, mov_por_filial: dict, hoje: date) -> dic
         mov = mov_por_filial.get(lista.filial)
         cons = consumo_por_item(mov, hoje, lista.base_dias) if mov is not None else {}
         itens = [montar_item(it, linhas.get(it.codigo), cons.get(it.codigo), lista) for it in lista.itens.all()]
-        out.append({**lista_dict(lista), 'resumo': contar(itens), 'itens': itens})
+        out.append({**lista_dict(lista), 'resumo': contar(itens), 'itens': itens, 'grupos': grupos_secao(itens, lista)})
     return {'meses': meses_rotulos(hoje), 'janelas': list(JANELAS), 'listas': out}
 
 

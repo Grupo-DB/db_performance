@@ -219,3 +219,30 @@ class PrazosPorItemESecaoTests(TestCase):
         self.assertEqual((r.status_code, r.data['regras_secao']), (200, {'Papel': {'atencao_dias': 20}}))
         r = c.patch(url_l, {'regras_secao': {'Papel': {'atencao_dias': 50, 'excesso_dias': 40}}}, format='json')
         self.assertEqual(r.status_code, 400)
+
+
+class CoberturaDoGrupoTests(SimpleTestCase):
+    def it(self, secao, saldo, dia, un='UN', nc=False, existe=True, sit='ok', valor=0.0, dia_valor=0.0):
+        return {'secao': secao, 'saldo': saldo, 'consumo_dia': dia, 'unidade': un, 'nao_comprar': nc, 'existe': existe, 'situacao': sit,
+                'valor': valor, 'consumo_dia_valor': dia_valor}
+
+    def test_soma_por_secao(self):
+        from types import SimpleNamespace as NS
+        lista = NS(atencao_dias=30, excesso_dias=90, regras_secao={'Big Bag': {'atencao_dias': 60}})
+        itens = [self.it('Big Bag', 0, 2, sit='sem_estoque'), self.it('Big Bag', 100, 1), self.it('Big Bag', 50, 5, nc=True),
+                 self.it('Areia', 10, 1, 'TN', valor=1000, dia_valor=50), self.it('Areia', 10, 1, 'KG', valor=200, dia_valor=10),
+                 self.it('', 5, 1)]
+        g = {x['secao']: x for x in ic.grupos_secao(itens, lista)}
+        self.assertEqual(list(g), ['Big Bag', 'Areia'])                       # sem seção não entra
+        bb = g['Big Bag']
+        self.assertEqual((bb['somados'], bb['saldo'], bb['cobertura_dias'], bb['situacao'], bb['alertas']), (2, 100, 33.3, 'atencao', 1))
+        self.assertEqual(bb['base'], 'quantidade')
+        ar = g['Areia']                                                        # TN + KG: soma em valor
+        self.assertEqual((ar['unidades_mistas'], ar['base'], ar['saldo'], ar['cobertura_dias'], ar['situacao']), (True, 'valor', 1200, 20.0, 'atencao'))
+
+    def test_sobra_de_um_item_nao_cobre_os_outros(self):
+        from types import SimpleNamespace as NS
+        lista = NS(atencao_dias=30, excesso_dias=None, regras_secao={})
+        itens = [self.it('E', 10000, 1), self.it('E', 0, 1, sit='sem_estoque'), self.it('E', 500, 0)]   # 1 item sobrando, 1 zerado, 1 parado
+        g = ic.grupos_secao(itens, lista)[0]
+        self.assertEqual((g['saldo'], g['cobertura_dias']), (365, 182.5))
