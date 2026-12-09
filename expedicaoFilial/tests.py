@@ -371,6 +371,10 @@ class ApiTest(Base):
         self.assertEqual(f[self.multiplo.pk], {'imagem': '/media/pedidosVenda/produtos/a.jpg',
                                                'miniatura': '/media/pedidosVenda/produtos/a_mini.jpg', 'origem': 'comercial'})
         self.assertNotIn(self.grossa.pk, f)
+        r = self.c.get('/expedicaoFilial/produtos/')
+        por_nome = {p['nome']: p['foto'] for p in r.data}
+        self.assertEqual(por_nome['MULTIPLO USO']['miniatura'], '/media/pedidosVenda/produtos/a_mini.jpg')
+        self.assertIsNone(por_nome['GROSSA C/ FIBRA'])
 
     def test_codigo_repetido_em_dois_produtos(self):
         g = APIClient()

@@ -156,6 +156,13 @@ class ProdutoFilialViewSet(_CadastroFilial):
     serializer_class = ProdutoFilialSerializer
     model = ProdutoFilial
 
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        if self.action == 'list':
+            # Uma leitura das fotos do Comercial para a lista toda (sem isso, uma consulta por produto).
+            ctx['fotos'] = fotos_dos_produtos(self.get_queryset())
+        return ctx
+
     def perform_create(self, serializer):
         super().perform_create(serializer)
         sincronizacao.remapear_itens(serializer.instance.filial)

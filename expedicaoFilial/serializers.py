@@ -57,13 +57,21 @@ class ProdutoFilialSerializer(serializers.ModelSerializer):
     class Meta:
         model = ProdutoFilial
         fields = ['id', 'filial', 'nome', 'codigos', 'peso_kg', 'un_palete', 'saldo_inicial', 'minimo', 'maximo',
-                  'ordem', 'ativo', 'observacao', 'imagem_url']
+                  'ordem', 'ativo', 'observacao', 'imagem_url', 'foto']
         read_only_fields = ['filial']
 
     imagem_url = serializers.SerializerMethodField()
+    # Foto em uso (a própria ou a do catálogo do Comercial): {imagem, miniatura, origem} | None. Caminhos relativos.
+    foto = serializers.SerializerMethodField()
 
     def get_imagem_url(self, obj):
         return url_imagem(obj, self.context.get('request'))
+
+    def get_foto(self, obj):
+        fotos = self.context.get('fotos')
+        if fotos is None:
+            fotos = fotos_dos_produtos([obj])
+        return fotos.get(obj.pk)
 
     def validate_nome(self, valor):
         return (valor or '').strip().upper()
