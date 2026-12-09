@@ -53,6 +53,8 @@ def _notas(where: str, **params) -> list[dict]:
                F.CARFCOD carga_cod, F.CARFDESC carga_desc, F.CARFDATA carga_data, F.CARFTPCARF carga_tipo,
                (SELECT TOP 1 ES2.ESTQNOME FROM ITEMNOTAFISCAL I2 JOIN ESTOQUE ES2 ON ES2.ESTQCOD = I2.INFESTQ
                  WHERE I2.INFNFCOD = N.NFCOD ORDER BY I2.INFQUANT DESC) produto,
+               (SELECT TOP 1 I4.INFESTQ FROM ITEMNOTAFISCAL I4
+                 WHERE I4.INFNFCOD = N.NFCOD ORDER BY I4.INFQUANT DESC) produto_cod,
                (SELECT COUNT(*) FROM ITEMNOTAFISCAL I3 WHERE I3.INFNFCOD = N.NFCOD) qtd_itens
         FROM NOTAFISCAL N
         JOIN CLIENTE C ON C.CLICOD = N.NFCLI
@@ -123,7 +125,10 @@ def pedidos_aguardando(filial=None, repcods=None, dias=120) -> list[dict]:
                S.saldo_kg, S.saldo_valor, S.itens, S.despachado,
                (SELECT TOP 1 ES2.ESTQNOME FROM ITEMPEDIDO I2 JOIN ESTOQUE ES2 ON ES2.ESTQCOD = I2.IPEDESTQ
                  WHERE I2.IPEDPED = P.PEDNUM AND I2.IPEDQUANT - I2.IPEDQUANTDESP - ISNULL(I2.IPEDQUANTCANC, 0) > 0.001
-                 ORDER BY I2.IPEDPESOTOT DESC) produto
+                 ORDER BY I2.IPEDPESOTOT DESC) produto,
+               (SELECT TOP 1 I4.IPEDESTQ FROM ITEMPEDIDO I4
+                 WHERE I4.IPEDPED = P.PEDNUM AND I4.IPEDQUANT - I4.IPEDQUANTDESP - ISNULL(I4.IPEDQUANTCANC, 0) > 0.001
+                 ORDER BY I4.IPEDPESOTOT DESC) produto_cod
         FROM PEDIDO P
         JOIN S ON S.ped = P.PEDNUM
         JOIN CLIENTE C ON C.CLICOD = P.PEDCLI
