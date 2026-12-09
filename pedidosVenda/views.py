@@ -220,7 +220,10 @@ class FotoProdutoViewSet(viewsets.ModelViewSet):
         # <img> não manda o token: o arquivo é público (são as embalagens de marketing).
         if self.action == 'arquivo':
             return [AllowAny()]
-        if self.action in ('list', 'retrieve', 'mapa'):
+        if self.action == 'mapa':
+            # a TV e o painel de cargas mostram as fotos: quem só tem o painel (expedição, TV) também lê o mapa
+            return [(TemAcessoVendas | TemAcessoCargas)()]
+        if self.action in ('list', 'retrieve'):
             return [TemAcessoVendas()]
         return [EhGestorVendas()]
 

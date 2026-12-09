@@ -360,6 +360,13 @@ class PainelCargasTest(TestCase):
         self.api.force_authenticate(user)
         return self.api.get(url)
 
+    def test_tv_le_o_mapa_de_fotos(self):
+        # A TV de cargas (grupo cargasPainel, sem perfil de vendedor) mostra as fotos: precisa ler o mapa.
+        self.assertEqual(self._get(self.tv, '/pedidosVenda/fotos/mapa/').status_code, 200)
+        self.assertEqual(self._get(self.nada, '/pedidosVenda/fotos/mapa/').status_code, 403)
+        # a lista com os detalhes continua só para quem é de vendas
+        self.assertEqual(self._get(self.tv, '/pedidosVenda/fotos/').status_code, 403)
+
     def test_etapas_e_agrupamento_da_carga_composta(self):
         from . import cargas
         # Notas cruas passam pela mesma conversão do SQL.
