@@ -1527,6 +1527,17 @@ def almoxarifado_criticos_lista(request, pk):
     msg = _criticos_lista_campos(request.data, lista)
     if msg:
         return Response({'erro': msg}, status=status.HTTP_400_BAD_REQUEST)
+    removidos = 0
+    if 'remover_secoes' in request.data:
+        # 10/12/2026: tirar uma seção inteira = tirar os itens dela (não voltam pelo grupo do SGA) e o prazo dela.
+        secoes = [str(x)[:60] for x in (request.data.get('remover_secoes') or []) if str(x).strip()]
+        if secoes:
+            itens = lista.itens.filter(secao__in=secoes)
+            cods = list(itens.values_list('codigo', flat=True))
+            if lista.grupos_sga and cods:
+                lista.codigos_fora = sorted({*(lista.codigos_fora or []), *cods})
+            removidos = itens.delete()[0]
+            lista.regras_secao = {k: v for k, v in (lista.regras_secao or {}).items() if k not in secoes}
     if 'codigos_fora' in request.data:
         # Só para "deixar voltar" (esvaziar ou tirar alguns): não aceita código que não estava lá.
         manter = {int(c) for c in (request.data.get('codigos_fora') or []) if str(c).isdigit()}
@@ -1555,7 +1566,7 @@ def almoxarifado_criticos_lista(request, pk):
         entraram = itens_criticos.sincronizar(lista, df, pai, grupos=[c for c in cods if c not in antes], inicial=True)
     else:
         lista.save()
-    return Response({**itens_criticos.lista_dict(lista), 'entraram': entraram})
+    return Response({**itens_criticos.lista_dict(lista), 'entraram': entraram, 'removidos': removidos})
 
 
 @api_view(['GET'])

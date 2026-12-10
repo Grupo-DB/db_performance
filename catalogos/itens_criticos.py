@@ -222,9 +222,10 @@ def candidatos(df: pd.DataFrame, pai: dict, grupos: list[int], ja: set[int], for
     return sorted(out)
 
 
-def secao_sugerida(galm: int, existentes: list[tuple[int, str]], pai: dict) -> str:
+def secao_sugerida(galm: int, existentes: list[tuple[int, str]], pai: dict, padrao: str = '') -> str:
     """Seção do item novo: a mais usada pelos itens da lista do mesmo grupo do SGA; senão a do grupo-pai mais
-    próximo que tenha itens na lista; senão nenhuma. `existentes` = [(GALM, secao)] dos itens já na lista."""
+    próximo que tenha itens na lista; senão `padrao` (10/12/2026: o nome do grupo escolhido na lista — antes ficava
+    sem seção e o grupo não aparecia nos prazos por seção). `existentes` = [(GALM, secao)] dos itens já na lista."""
     atual, visto = galm, set()
     while atual and atual not in visto:
         visto.add(atual)
@@ -235,7 +236,45 @@ def secao_sugerida(galm: int, existentes: list[tuple[int, str]], pai: dict) -> s
         if not p or p == atual:
             break
         atual = p
-    return ''
+    return padrao
+
+
+def secao_do_grupo(lista, pai: dict) -> dict[int, str]:
+    """GALM → nome do grupo do SGA escolhido na lista que o contém (o mais específico, se houver dois)."""
+    filhos = ax.filhos_por_grupo(pai)
+    out: dict[int, tuple[int, str]] = {}
+    for g in (getattr(lista, 'grupos_sga', None) or []):
+        try:
+            cod = int(g.get('codigo'))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        desc = ax.descendentes(cod, filhos)
+        for d in desc:
+            if d not in out or len(desc) < out[d][0]:
+                out[d] = (len(desc), str(g.get('nome') or f'Grupo {cod}'))
+    return {k: v[1] for k, v in out.items()}
+
+
+def preencher_secoes_vazias(lista, df: pd.DataFrame, pai: dict) -> int:
+    """Itens que entraram pelo grupo sem seção (antes de 10/12/2026) ganham o nome do grupo escolhido."""
+    from .models import ItemCritico
+
+    if df is None or df.empty or not getattr(lista, 'grupos_sga', None):
+        return 0
+    vazios = list(lista.itens.filter(origem='grupo', secao=''))
+    if not vazios:
+        return 0
+    galm_de = {int(c): int(g) for c, g in zip(df.ESTQCOD, df.GALM)}
+    nome = secao_do_grupo(lista, pai)
+    mudou = []
+    for it in vazios:
+        sec = nome.get(galm_de.get(it.codigo, 0), '')
+        if sec:
+            it.secao = sec[:60]
+            mudou.append(it)
+    if mudou:
+        ItemCritico.objects.bulk_update(mudou, ['secao'])
+    return len(mudou)
 
 
 def sincronizar(lista, df: pd.DataFrame, pai: dict, grupos: list[int] | None = None, inicial: bool = False) -> int:
@@ -247,6 +286,7 @@ def sincronizar(lista, df: pd.DataFrame, pai: dict, grupos: list[int] | None = N
     grupos = codigos_grupos(lista) if grupos is None else grupos
     if not grupos or df is None:
         return 0
+    preencher_secoes_vazias(lista, df, pai)
     atuais = list(lista.itens.values_list('codigo', 'secao', 'ordem'))
     fora = {int(c) for c in (getattr(lista, 'codigos_fora', None) or []) if str(c).isdigit()}
     novos = candidatos(df, pai, grupos, {c for c, _, _ in atuais}, fora)
@@ -255,10 +295,11 @@ def sincronizar(lista, df: pd.DataFrame, pai: dict, grupos: list[int] | None = N
     galm_de = {int(c): int(g) for c, g in zip(df.ESTQCOD, df.GALM)}
     existentes = [(galm_de.get(c, 0), s) for c, s, _ in atuais]
     ordem = max([o for _, _, o in atuais] or [0])
+    nome_grupo = secao_do_grupo(lista, pai)
     ate = None if inicial else timezone.now() + timedelta(days=DIAS_NOVO)
     objs = []
     for i, (cod, galm) in enumerate(novos, start=1):
-        objs.append(ItemCritico(lista=lista, codigo=cod, secao=secao_sugerida(galm, existentes, pai)[:60],
+        objs.append(ItemCritico(lista=lista, codigo=cod, secao=secao_sugerida(galm, existentes, pai, nome_grupo.get(galm, ''))[:60],
                                 ordem=ordem + i, origem='grupo', novo_ate=ate))
     # Dois carregamentos ao mesmo tempo: o unique (lista, codigo) segura a duplicata.
     ItemCritico.objects.bulk_create(objs, ignore_conflicts=True)

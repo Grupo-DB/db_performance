@@ -275,9 +275,33 @@ class GrupoDoSgaTests(TestCase):
         novos = {i.codigo: i for i in self.lista.itens.filter(origem='grupo')}
         self.assertEqual(set(novos), {3, 6})
         self.assertEqual(novos[6].secao, 'Chaves')          # mesma seção dos itens do grupo 12
-        self.assertEqual(novos[3].secao, '')                 # grupo 11 não tem item na lista
+        self.assertEqual(novos[3].secao, 'FERRAMENTAS')      # grupo 11 sem item na lista: nome do grupo escolhido
         self.assertTrue(ic._novo(novos[6]))
         self.assertEqual(ic.sincronizar(self.lista, self.df, self.pai), 0)
+
+    def test_sem_secao_ganha_o_nome_do_grupo(self):
+        # Itens que entraram antes de 10/12 sem seção passam a aparecer nos prazos por seção.
+        ItemCritico.objects.create(lista=self.lista, codigo=3, secao='', origem='grupo')
+        ItemCritico.objects.create(lista=self.lista, codigo=9, secao='', origem='manual')
+        ic.sincronizar(self.lista, self.df, self.pai)
+        self.assertEqual(self.lista.itens.get(codigo=3).secao, 'FERRAMENTAS')
+        self.assertEqual(self.lista.itens.get(codigo=9).secao, '')      # incluído à mão: fica como está
+
+    def test_api_remover_secao(self):
+        g = User.objects.create_user('g2')
+        g.groups.add(Group.objects.create(name='comprasGestor'))
+        c = APIClient()
+        c.force_authenticate(g)
+        ItemCritico.objects.create(lista=self.lista, codigo=6, secao='Chaves')
+        ItemCritico.objects.create(lista=self.lista, codigo=3, secao='Outra')
+        self.lista.regras_secao = {'Chaves': {'atencao_dias': 10}, 'Outra': {'atencao_dias': 20}}
+        self.lista.save()
+        r = c.patch(f'/catalogos/erp/almoxarifado/criticos/listas/{self.lista.pk}/', {'remover_secoes': ['Chaves']}, format='json')
+        self.assertEqual((r.status_code, r.data['removidos']), (200, 2))
+        self.lista.refresh_from_db()
+        self.assertEqual(sorted(self.lista.itens.values_list('codigo', flat=True)), [3])
+        self.assertEqual(self.lista.codigos_fora, [1, 5, 6])            # não voltam pelo grupo
+        self.assertEqual(self.lista.regras_secao, {'Outra': {'atencao_dias': 20}})
 
     def test_carga_inicial_sem_selo(self):
         ic.sincronizar(self.lista, self.df, self.pai, inicial=True)
