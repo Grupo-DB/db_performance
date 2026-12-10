@@ -323,3 +323,47 @@ class GrupoDoSgaTests(TestCase):
             r = c.get('/catalogos/erp/almoxarifado/criticos/grupos/?filial=0')
             self.assertEqual(r.status_code, 200)
             self.assertIn(10, [x['codigo'] for x in r.data['grupos']])
+
+
+class SomarFabricaTests(TestCase):
+    """10/12/2026: flag da lista que faz a projeção contar GERAL + FÁBRICA."""
+    def setUp(self):
+        df = a.preparar_itens(pd.DataFrame([item(1, 12, 30, 0), item(2, 12, 0, 0)]), GRUPOS)
+        a.juntar_compras(df, {})
+        a.juntar_fotos(df, set())
+        df['SALDO_FABRICA'] = [40.0 if c == 1 else 10.0 for c in df.ESTQCOD]
+        self.df = df
+        self.lista = ListaCritica.objects.create(nome='Emb', base_dias=30, atencao_dias=30)
+        for c in (1, 2):
+            ItemCritico.objects.create(lista=self.lista, codigo=c, secao='Sacos')
+        self.mov = mov((1, '2026-12-01', 60), (2, '2026-12-01', 60))
+
+    def itens(self):
+        d = ic.montar([self.lista], {0: self.df}, {0: self.mov}, HOJE)
+        return {i['codigo']: i for i in d['listas'][0]['itens']}, d['listas'][0]
+
+    def test_desligada_usa_so_o_geral(self):
+        it, l = self.itens()
+        self.assertFalse(l['somar_fabrica'])
+        self.assertEqual((it[1]['cobertura_dias'], it[1]['sugestao'], it[1]['saldo_fabrica']), (15, 30, 40))
+        self.assertEqual(it[2]['situacao'], 'sem_estoque')
+
+    def test_ligada_soma_a_fabrica(self):
+        self.lista.somar_fabrica = True
+        self.lista.save()
+        it, l = self.itens()
+        self.assertEqual(it[1]['saldo'], 30)                      # o GERAL continua aparecendo como antes
+        self.assertEqual(it[1]['estoque_projecao'], 70)
+        self.assertEqual((it[1]['cobertura_dias'], it[1]['situacao'], it[1]['sugestao']), (35, 'ok', 0))
+        self.assertEqual((it[2]['cobertura_dias'], it[2]['situacao'], it[2]['sugestao']), (5, 'atencao', 50))
+        self.assertEqual(l['grupos'][0]['saldo'], 80)              # a seção soma a projeção (70 + 10)
+
+    def test_api_salva_a_flag(self):
+        g = User.objects.create_user('g')
+        g.groups.add(Group.objects.create(name='comprasGestor'))
+        c = APIClient()
+        c.force_authenticate(g)
+        r = c.patch(f'/catalogos/erp/almoxarifado/criticos/listas/{self.lista.pk}/', {'somar_fabrica': True}, format='json')
+        self.assertEqual(r.status_code, 200)
+        self.lista.refresh_from_db()
+        self.assertTrue(self.lista.somar_fabrica)

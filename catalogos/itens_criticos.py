@@ -9,6 +9,9 @@ Por item, do SGA na hora (mesmas fontes do Almoxarifado e dos Insumos):
   devolução — almox_insumos.ler_movimento; mês a mês (12 meses de calendário, o atual até hoje) e
   nos últimos 15/30/60/90 dias (as colunas da planilha de embalagens);
 - cobertura (dias) = estoque ÷ consumo médio diário dos últimos `lista.base_dias`;
+- `lista.somar_fabrica` (10/12/2026): a projeção — cobertura, situação, sugestão e os somados por seção — usa
+  GERAL + FÁBRICA. O consumo continua a saída do GERAL: no período da média ela é o que entrou na fábrica, que
+  é o que a fábrica gastou mais/menos a variação do saldo dela (o mesmo ritmo, sem contar duas vezes);
 - compra em andamento = a mesma do Almoxarifado (requisição/coleta/ordem, nota pendente).
 
 Situação (a coluna "AVISO" das planilhas):
@@ -114,14 +117,18 @@ def montar_item(it, r, cons: dict | None, lista) -> dict:
     """`it` = ItemCritico; `r` = linha do df do almoxarifado (None se o código não existe no SGA)."""
     cons = cons or {}
     saldo = _n(r.SALDO) if r is not None else 0.0
+    fabrica = max(0.0, _n(getattr(r, 'SALDO_FABRICA', 0.0))) if r is not None else 0.0
+    somar = bool(getattr(lista, 'somar_fabrica', False))
+    estoque = saldo + fabrica if somar else saldo          # o estoque da projeção
     base_q = _n(cons.get('base'))
     cons_dia = base_q / lista.base_dias if lista.base_dias else 0.0
-    cobertura = round(saldo / cons_dia, 1) if cons_dia > 0 else None
+    cobertura = round(estoque / cons_dia, 1) if cons_dia > 0 else None
     compra = ax.resumo_compra(getattr(r, 'COMPRAS', None) if r is not None else None)
     rg = regra(it, lista)
-    sit = situacao(saldo, cons_dia, cobertura, rg['atencao_dias'], rg['excesso_dias'], it.nao_comprar)
+    sit = situacao(estoque, cons_dia, cobertura, rg['atencao_dias'], rg['excesso_dias'], it.nao_comprar)
     alvo = cons_dia * rg['atencao_dias']
-    sugestao = max(0.0, alvo - saldo - compra['em_compra']) if sit in ('sem_estoque', 'atencao') else 0.0
+    sugestao = max(0.0, alvo - estoque - compra['em_compra']) if sit in ('sem_estoque', 'atencao') else 0.0
+    custo = (_n(r.VALOR) / saldo if saldo > 0 else _n(getattr(r, 'CUSTO', 0.0))) if r is not None else 0.0
     return {
         'id': it.id,
         'codigo': it.codigo,
@@ -137,6 +144,8 @@ def montar_item(it, r, cons: dict | None, lista) -> dict:
         'observacao_em': it.observacao_em.isoformat() if it.observacao_em else None,
         'saldo': round(saldo, 3),
         'saldo_fabrica': round(_n(getattr(r, 'SALDO_FABRICA', 0.0)), 3) if r is not None else 0.0,
+        'estoque_projecao': round(estoque, 3),
+        'valor_projecao': round(_n(getattr(r, 'VALOR', 0.0)) + (fabrica * custo if somar else 0.0), 2) if r is not None else 0.0,
         # O df do almoxarifado soma as filiais e guarda só o VALOR (o CUSTO some no groupby): custo = valor ÷ saldo.
         'custo': round(_n(r.VALOR) / saldo, 4) if r is not None and saldo > 0 else round(_n(getattr(r, 'CUSTO', 0.0)), 4) if r is not None else 0.0,
         'valor': round(_n(getattr(r, 'VALOR', 0.0)), 2) if r is not None else 0.0,
@@ -169,7 +178,8 @@ def lista_dict(lista) -> dict:
     return {'id': lista.id, 'nome': lista.nome, 'filial': lista.filial, 'icone': lista.icone,
             'base_dias': lista.base_dias, 'atencao_dias': lista.atencao_dias, 'excesso_dias': lista.excesso_dias,
             'regras_secao': getattr(lista, 'regras_secao', None) or {}, 'ordem': lista.ordem,
-            'grupos_sga': getattr(lista, 'grupos_sga', None) or [], 'codigos_fora': getattr(lista, 'codigos_fora', None) or []}
+            'grupos_sga': getattr(lista, 'grupos_sga', None) or [], 'codigos_fora': getattr(lista, 'codigos_fora', None) or [],
+            'somar_fabrica': bool(getattr(lista, 'somar_fabrica', False))}
 
 
 def contar(itens: list[dict]) -> dict:
@@ -302,10 +312,10 @@ def somar_conjunto(itens: list[dict], atencao: int, excesso: int | None) -> dict
          'alertas': sum(1 for i in itens if i['situacao'] in ('sem_estoque', 'atencao'))}
     if conta:
         if len(unidades) <= 1:
-            pares = [(i['saldo'], i['consumo_dia']) for i in conta]
+            pares = [(i.get('estoque_projecao', i['saldo']), i['consumo_dia']) for i in conta]
             g['base'] = 'quantidade'
         else:
-            pares = [(i['valor'], i.get('consumo_dia_valor') or 0.0) for i in conta]
+            pares = [(i.get('valor_projecao', i['valor']), i.get('consumo_dia_valor') or 0.0) for i in conta]
             g['base'] = 'valor'
         # Cada item entra com no máximo 1 ano do próprio consumo: sobra de um item (ou estoque parado,
         # sem consumo) não "cobre" os outros zerados.

@@ -684,6 +684,8 @@ class ListaCritica(models.Model):
     # item ativo novo no grupo entra sozinho. `codigos_fora` = tirados da lista à mão (não voltam pelo grupo).
     grupos_sga = models.JSONField(default=list, blank=True)
     codigos_fora = models.JSONField(default=list, blank=True)
+    # 10/12/2026 (pedido do Gustavo): a projeção (cobertura, aviso e sugestão de compra) conta o estoque GERAL + FÁBRICA.
+    somar_fabrica = models.BooleanField(default=False)
     ordem = models.PositiveIntegerField(default=0)
     criado_em = models.DateTimeField(auto_now_add=True)
 

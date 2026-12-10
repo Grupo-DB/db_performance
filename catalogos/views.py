@@ -1446,6 +1446,8 @@ def _criticos_lista_campos(dados, lista):
         if not nome:
             return 'Informe o nome da lista.'
         lista.nome = nome
+    if 'somar_fabrica' in dados:
+        lista.somar_fabrica = dados.get('somar_fabrica') in (True, 'true', '1', 1)
     for campo in ('filial', 'base_dias', 'atencao_dias'):
         if campo in dados:
             try:
