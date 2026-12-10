@@ -684,7 +684,8 @@ class ListaCritica(models.Model):
     # item ativo novo no grupo entra sozinho. `codigos_fora` = tirados da lista à mão (não voltam pelo grupo).
     grupos_sga = models.JSONField(default=list, blank=True)
     codigos_fora = models.JSONField(default=list, blank=True)
-    # 10/12/2026 (pedido do Gustavo): a projeção (cobertura, aviso e sugestão de compra) conta o estoque GERAL + FÁBRICA.
+    # 10/12/2026: flag por LISTA — trocada no mesmo dia pela do item (ItemCritico.somar_fabrica, pedido do Gustavo:
+    # "só tem que ser por item"). Não é mais lida; a coluna fica porque migration aplicada não se desfaz.
     somar_fabrica = models.BooleanField(default=False)
     ordem = models.PositiveIntegerField(default=0)
     criado_em = models.DateTimeField(auto_now_add=True)
@@ -717,6 +718,8 @@ class ItemCritico(models.Model):
     # (vazio = sem selo: itens de antes e a carga inicial de um grupo recém-escolhido).
     origem = models.CharField(max_length=10, default='manual')
     novo_ate = models.DateTimeField(null=True, blank=True)
+    # 10/12/2026 (Gustavo): a projeção DESTE item (cobertura, aviso, sugestão) conta GERAL + FÁBRICA. Padrão: só o almox.
+    somar_fabrica = models.BooleanField(default=False)
 
     class Meta:
         verbose_name = 'Item crítico'

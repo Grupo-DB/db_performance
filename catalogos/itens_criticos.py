@@ -9,8 +9,8 @@ Por item, do SGA na hora (mesmas fontes do Almoxarifado e dos Insumos):
   devolução — almox_insumos.ler_movimento; mês a mês (12 meses de calendário, o atual até hoje) e
   nos últimos 15/30/60/90 dias (as colunas da planilha de embalagens);
 - cobertura (dias) = estoque ÷ consumo médio diário dos últimos `lista.base_dias`;
-- `lista.somar_fabrica` (10/12/2026): a projeção — cobertura, situação, sugestão e os somados por seção — usa
-  GERAL + FÁBRICA. O consumo continua a saída do GERAL: no período da média ela é o que entrou na fábrica, que
+- `item.somar_fabrica` (10/12/2026, por item; padrão só o almox): a projeção do item — cobertura, situação,
+  sugestão e a parte dele nos somados por seção — usa GERAL + FÁBRICA. O consumo continua a saída do GERAL: no período da média ela é o que entrou na fábrica, que
   é o que a fábrica gastou mais/menos a variação do saldo dela (o mesmo ritmo, sem contar duas vezes);
 - compra em andamento = a mesma do Almoxarifado (requisição/coleta/ordem, nota pendente).
 
@@ -118,7 +118,7 @@ def montar_item(it, r, cons: dict | None, lista) -> dict:
     cons = cons or {}
     saldo = _n(r.SALDO) if r is not None else 0.0
     fabrica = max(0.0, _n(getattr(r, 'SALDO_FABRICA', 0.0))) if r is not None else 0.0
-    somar = bool(getattr(lista, 'somar_fabrica', False))
+    somar = bool(getattr(it, 'somar_fabrica', False))
     estoque = saldo + fabrica if somar else saldo          # o estoque da projeção
     base_q = _n(cons.get('base'))
     cons_dia = base_q / lista.base_dias if lista.base_dias else 0.0
@@ -144,6 +144,7 @@ def montar_item(it, r, cons: dict | None, lista) -> dict:
         'observacao_em': it.observacao_em.isoformat() if it.observacao_em else None,
         'saldo': round(saldo, 3),
         'saldo_fabrica': round(_n(getattr(r, 'SALDO_FABRICA', 0.0)), 3) if r is not None else 0.0,
+        'somar_fabrica': somar,
         'estoque_projecao': round(estoque, 3),
         'valor_projecao': round(_n(getattr(r, 'VALOR', 0.0)) + (fabrica * custo if somar else 0.0), 2) if r is not None else 0.0,
         # O df do almoxarifado soma as filiais e guarda só o VALOR (o CUSTO some no groupby): custo = valor ÷ saldo.
@@ -178,8 +179,7 @@ def lista_dict(lista) -> dict:
     return {'id': lista.id, 'nome': lista.nome, 'filial': lista.filial, 'icone': lista.icone,
             'base_dias': lista.base_dias, 'atencao_dias': lista.atencao_dias, 'excesso_dias': lista.excesso_dias,
             'regras_secao': getattr(lista, 'regras_secao', None) or {}, 'ordem': lista.ordem,
-            'grupos_sga': getattr(lista, 'grupos_sga', None) or [], 'codigos_fora': getattr(lista, 'codigos_fora', None) or [],
-            'somar_fabrica': bool(getattr(lista, 'somar_fabrica', False))}
+            'grupos_sga': getattr(lista, 'grupos_sga', None) or [], 'codigos_fora': getattr(lista, 'codigos_fora', None) or []}
 
 
 def contar(itens: list[dict]) -> dict:

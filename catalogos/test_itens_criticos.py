@@ -326,7 +326,7 @@ class GrupoDoSgaTests(TestCase):
 
 
 class SomarFabricaTests(TestCase):
-    """10/12/2026: flag da lista que faz a projeção contar GERAL + FÁBRICA."""
+    """10/12/2026: flag por ITEM que faz a projeção dele contar GERAL + FÁBRICA (padrão: só o almox)."""
     def setUp(self):
         df = a.preparar_itens(pd.DataFrame([item(1, 12, 30, 0), item(2, 12, 0, 0)]), GRUPOS)
         a.juntar_compras(df, {})
@@ -334,36 +334,42 @@ class SomarFabricaTests(TestCase):
         df['SALDO_FABRICA'] = [40.0 if c == 1 else 10.0 for c in df.ESTQCOD]
         self.df = df
         self.lista = ListaCritica.objects.create(nome='Emb', base_dias=30, atencao_dias=30)
-        for c in (1, 2):
-            ItemCritico.objects.create(lista=self.lista, codigo=c, secao='Sacos')
+        self.it = {c: ItemCritico.objects.create(lista=self.lista, codigo=c, secao='Sacos') for c in (1, 2)}
         self.mov = mov((1, '2026-12-01', 60), (2, '2026-12-01', 60))
 
     def itens(self):
         d = ic.montar([self.lista], {0: self.df}, {0: self.mov}, HOJE)
         return {i['codigo']: i for i in d['listas'][0]['itens']}, d['listas'][0]
 
-    def test_desligada_usa_so_o_geral(self):
-        it, l = self.itens()
-        self.assertFalse(l['somar_fabrica'])
-        self.assertEqual((it[1]['cobertura_dias'], it[1]['sugestao'], it[1]['saldo_fabrica']), (15, 30, 40))
+    def test_padrao_so_o_almox(self):
+        it, _ = self.itens()
+        self.assertEqual((it[1]['cobertura_dias'], it[1]['sugestao'], it[1]['saldo_fabrica'], it[1]['somar_fabrica']), (15, 30, 40, False))
         self.assertEqual(it[2]['situacao'], 'sem_estoque')
 
-    def test_ligada_soma_a_fabrica(self):
-        self.lista.somar_fabrica = True
+    def test_flag_do_item_so_vale_para_ele(self):
+        self.it[1].somar_fabrica = True
+        self.it[1].save()
+        self.lista.somar_fabrica = True                           # a flag antiga da lista não vale mais
         self.lista.save()
         it, l = self.itens()
         self.assertEqual(it[1]['saldo'], 30)                      # o GERAL continua aparecendo como antes
         self.assertEqual(it[1]['estoque_projecao'], 70)
         self.assertEqual((it[1]['cobertura_dias'], it[1]['situacao'], it[1]['sugestao']), (35, 'ok', 0))
-        self.assertEqual((it[2]['cobertura_dias'], it[2]['situacao'], it[2]['sugestao']), (5, 'atencao', 50))
-        self.assertEqual(l['grupos'][0]['saldo'], 80)              # a seção soma a projeção (70 + 10)
+        self.assertEqual((it[2]['estoque_projecao'], it[2]['situacao']), (0, 'sem_estoque'))   # item 2 sem a flag
+        self.assertEqual(l['grupos'][0]['saldo'], 70)              # a seção soma a projeção de cada item (70 + 0)
 
-    def test_api_salva_a_flag(self):
+    def test_api_salva_a_flag_do_item(self):
         g = User.objects.create_user('g')
         g.groups.add(Group.objects.create(name='comprasGestor'))
         c = APIClient()
         c.force_authenticate(g)
-        r = c.patch(f'/catalogos/erp/almoxarifado/criticos/listas/{self.lista.pk}/', {'somar_fabrica': True}, format='json')
+        r = c.patch(f'/catalogos/erp/almoxarifado/criticos/itens/{self.it[1].pk}/', {'somar_fabrica': True}, format='json')
         self.assertEqual(r.status_code, 200)
-        self.lista.refresh_from_db()
-        self.assertTrue(self.lista.somar_fabrica)
+        self.assertTrue(r.data['somar_fabrica'])
+        self.it[1].refresh_from_db()
+        self.assertTrue(self.it[1].somar_fabrica)
+        comp = User.objects.create_user('c')
+        comp.groups.add(Group.objects.create(name='comprasComprador'))
+        c.force_authenticate(comp)
+        r = c.patch(f'/catalogos/erp/almoxarifado/criticos/itens/{self.it[1].pk}/', {'somar_fabrica': False}, format='json')
+        self.assertEqual(r.status_code, 403)                       # como prazos e "não comprar": só quem edita a lista

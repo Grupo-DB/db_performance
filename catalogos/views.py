@@ -1318,7 +1318,7 @@ def almoxarifado_insumos_usuarios(request):
 def _criticos_item_dict(it):
     return {'id': it.id, 'lista': it.lista_id, 'codigo': it.codigo, 'secao': it.secao, 'nao_comprar': it.nao_comprar,
             'observacao': it.observacao, 'observacao_em': it.observacao_em.isoformat() if it.observacao_em else None,
-            'atencao_dias': it.atencao_dias, 'excesso_dias': it.excesso_dias}
+            'atencao_dias': it.atencao_dias, 'excesso_dias': it.excesso_dias, 'somar_fabrica': it.somar_fabrica}
 
 
 def _criticos_prazo(v, campo: str, minimo: int):
@@ -1398,7 +1398,7 @@ def almoxarifado_criticos_item(request, pk):
     it = ItemCritico.objects.filter(pk=pk).first()
     if not it:
         return Response({'erro': 'Item não encontrado.'}, status=status.HTTP_404_NOT_FOUND)
-    estrutura = request.method == 'DELETE' or any(k in request.data for k in ('nao_comprar', 'secao', 'atencao_dias', 'excesso_dias'))
+    estrutura = request.method == 'DELETE' or any(k in request.data for k in ('nao_comprar', 'secao', 'atencao_dias', 'excesso_dias', 'somar_fabrica'))
     erro = _almox_acesso(request, editar=True) if estrutura else _almox_acesso(request, tela='criticos')
     if erro:
         return erro
@@ -1418,6 +1418,8 @@ def almoxarifado_criticos_item(request, pk):
             it.observacao_em = timezone.now()
     if 'nao_comprar' in request.data:
         it.nao_comprar = bool(request.data.get('nao_comprar'))
+    if 'somar_fabrica' in request.data:
+        it.somar_fabrica = request.data.get('somar_fabrica') in (True, 'true', '1', 1)
     if 'secao' in request.data:
         it.secao = str(request.data.get('secao') or '')[:60].strip()
     try:
@@ -1446,8 +1448,6 @@ def _criticos_lista_campos(dados, lista):
         if not nome:
             return 'Informe o nome da lista.'
         lista.nome = nome
-    if 'somar_fabrica' in dados:
-        lista.somar_fabrica = dados.get('somar_fabrica') in (True, 'true', '1', 1)
     for campo in ('filial', 'base_dias', 'atencao_dias'):
         if campo in dados:
             try:
