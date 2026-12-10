@@ -1,8 +1,9 @@
 from django.contrib.auth.models import User
+from django.utils import timezone
 from rest_framework import serializers
 
 from . import regras
-from .models import Contato, Cotacao, MetaAgro, Produtor, VendedorAgro
+from .models import Contato, Cotacao, MetaAgro, NotificacaoAgro, Produtor, VendedorAgro
 
 
 def _nome(user) -> str:
@@ -102,6 +103,7 @@ class CotacaoSerializer(serializers.ModelSerializer):
     contra_condicao_rotulo = serializers.CharField(source='get_contra_condicao_display', read_only=True)
     decidido_por_nome = serializers.SerializerMethodField()
     lancado_por_nome = serializers.SerializerMethodField()
+    confirmada_por_nome = serializers.SerializerMethodField()
     a_vista = serializers.SerializerMethodField()
     desconto = serializers.SerializerMethodField()
     desconto_efetivo = serializers.SerializerMethodField()
@@ -114,15 +116,17 @@ class CotacaoSerializer(serializers.ModelSerializer):
             'id', 'produtor', 'produtor_nome', 'produtor_tipo', 'produtor_cadastro', 'cliente_sga', 'contato',
             'vendedor', 'vendedor_nome', 'carteira', 'status', 'status_rotulo',
             'produto_cod', 'produto_nome', 'unidade', 'filial', 'volume_t', 'retirada',
-            'preco', 'preco_padrao', 'prazo_dias', 'justificativa', 'pendencia_credito',
+            'preco', 'preco_padrao', 'prazo_dias', 'data_pagamento', 'justificativa', 'pendencia_credito',
             'a_vista', 'desconto', 'desconto_efetivo', 'preco_final', 'prazo_final',
             'decidido_por_nome', 'decidido_em', 'aprovada_direto', 'aprovada_em',
             'contra_preco', 'contra_prazo', 'contra_condicao', 'contra_condicao_rotulo', 'recado', 'respondida_em',
+            'confirmada_por_nome', 'confirmada_em',
             'pedido_sga', 'lancado_por_nome', 'lancado_em', 'conferencia', 'divergente', 'corrigido_em',
+            'vinculo_automatico', 'candidatos',
             'criado_em', 'atualizado_em',
         ]
         read_only_fields = [f for f in fields if f not in (
-            'produtor', 'contato', 'produto_cod', 'filial', 'volume_t', 'retirada', 'preco', 'prazo_dias', 'justificativa')]
+            'produtor', 'contato', 'produto_cod', 'filial', 'volume_t', 'retirada', 'preco', 'prazo_dias', 'data_pagamento', 'justificativa')]
 
     def get_vendedor_nome(self, o):
         return o.vendedor.nome if o.vendedor else _nome(o.autor)
@@ -136,6 +140,9 @@ class CotacaoSerializer(serializers.ModelSerializer):
     def get_lancado_por_nome(self, o):
         return _nome(o.lancado_por)
 
+    def get_confirmada_por_nome(self, o):
+        return _nome(o.confirmada_por)
+
     def get_a_vista(self, o):
         return regras.a_vista(o.preco_final, o.prazo_final)
 
@@ -145,10 +152,19 @@ class CotacaoSerializer(serializers.ModelSerializer):
     def get_desconto_efetivo(self, o):
         return regras.desconto_efetivo(o.preco_final, o.prazo_final, o.preco_padrao)
 
-    def validate_prazo_dias(self, v):
-        if v not in regras.PRAZOS:
-            raise serializers.ValidationError('Prazo deve ser à vista, 30, 60 ou 90 dias.')
-        return v
+    def validate(self, attrs):
+        # 10/12/2026: ou um dos prazos fixos, ou uma data de pagamento (o prazo vira os dias até ela).
+        data = attrs.get('data_pagamento')
+        if data:
+            hoje = timezone.localdate()
+            if data < hoje:
+                raise serializers.ValidationError({'data_pagamento': 'A data de pagamento já passou.'})
+            if (data - hoje).days > regras.PRAZO_MAX_DIAS:
+                raise serializers.ValidationError({'data_pagamento': f'Data de pagamento até {regras.PRAZO_MAX_DIAS} dias.'})
+            attrs['prazo_dias'] = regras.prazo_ate(data, hoje)
+        elif 'prazo_dias' in attrs and attrs['prazo_dias'] not in regras.PRAZOS:
+            raise serializers.ValidationError({'prazo_dias': 'Prazo deve ser à vista, 30, 60 ou 90 dias, ou uma data de pagamento.'})
+        return attrs
 
     def validate_volume_t(self, v):
         if v <= 0:
@@ -159,3 +175,19 @@ class CotacaoSerializer(serializers.ModelSerializer):
         if v <= 0:
             raise serializers.ValidationError('Informe o preço por tonelada.')
         return v
+
+
+class NotificacaoAgroSerializer(serializers.ModelSerializer):
+    produtor_nome = serializers.CharField(source='cotacao.produtor.nome', read_only=True)
+    cotacao_status = serializers.CharField(source='cotacao.status', read_only=True)
+    tipo_rotulo = serializers.CharField(source='get_tipo_display', read_only=True)
+    url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = NotificacaoAgro
+        fields = ['id', 'cotacao', 'produtor_nome', 'cotacao_status', 'tipo', 'tipo_rotulo', 'mensagem', 'lido', 'criado_em', 'url']
+
+    def get_url(self, n):
+        """Mesma tela do push: o DIVERGENTE leva o interno à fila e o vendedor à cotação."""
+        from . import avisos
+        return avisos._url(n.tipo, n.cotacao, para_interno=n.tipo == 'DIVERGENTE' and n.usuario not in avisos.vendedor(n.cotacao))

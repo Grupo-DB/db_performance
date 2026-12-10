@@ -8,6 +8,7 @@ router.register('produtores', views.ProdutorViewSet, basename='agro-produtores')
 router.register('contatos', views.ContatoViewSet, basename='agro-contatos')
 router.register('cotacoes', views.CotacaoViewSet, basename='agro-cotacoes')
 router.register('vendedores', views.VendedorViewSet, basename='agro-vendedores')
+router.register('notificacoes', views.NotificacaoAgroViewSet, basename='agro-notificacoes')
 
 urlpatterns = [
     path('eu/', views.EuView.as_view()),

@@ -12,14 +12,14 @@ from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
-from rest_framework.permissions import BasePermission
+from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import custos, erp_agro, regras
-from .models import Contato, Cotacao, MetaAgro, Produtor, VendedorAgro, nome_usuario
-from .serializers import (ContatoSerializer, CotacaoSerializer, MetaAgroSerializer, ProdutorSerializer,
-                          VendedorAgroSerializer)
+from . import avisos, custos, erp_agro, regras, vinculo
+from .models import Contato, Cotacao, MetaAgro, NotificacaoAgro, Produtor, VendedorAgro, nome_usuario
+from .serializers import (ContatoSerializer, CotacaoSerializer, MetaAgroSerializer, NotificacaoAgroSerializer,
+                          ProdutorSerializer, VendedorAgroSerializer)
 
 logger = logging.getLogger(__name__)
 
@@ -158,7 +158,8 @@ class InicioView(APIView):
             'contrapropostas': cot.filter(status='CONTRAPROPOSTA').count(),
             'aguardando': aguardando.count(),
             'aguardando_desde': aguardando[0].criado_em if aguardando.exists() else None,
-            'aprovadas': cot.filter(status='APROVADA').count(),
+            'aprovadas': cot.filter(status='APROVADA').count(),  # aprovadas: o vendedor confirma o pedido
+            'confirmadas': cot.filter(status='CONFIRMADA').count(),
             'passos': [{'id': c.id, 'produtor': c.produtor_id, 'nome': c.produtor.nome, 'passo': c.proximo_passo,
                         'data': c.proximo_data, 'atrasado': c.proximo_data < hoje} for c in passos],
             'vendas': None,
@@ -415,7 +416,7 @@ class CotacaoViewSet(viewsets.ModelViewSet):
         if modo == 'aprovacao' and eh_gestor(u):
             return qs.filter(status='AGUARDANDO').order_by('criado_em')
         if modo == 'fila' and eh_interno(u):
-            return qs.filter(status='APROVADA').order_by('aprovada_em')
+            return qs.filter(status='CONFIRMADA').order_by('confirmada_em')
         vend = _vendedor_filtro(self.request)
         if vend is not None:
             qs = qs.filter(vendedor=vend)
@@ -464,6 +465,8 @@ class CotacaoViewSet(viewsets.ModelViewSet):
                      retirada=regras.primeiro_do_mes(ser.validated_data['retirada']),
                      status='APROVADA' if direto else 'AGUARDANDO', aprovada_direto=direto,
                      aprovada_em=agora if direto else None)
+        if c.status == 'AGUARDANDO':
+            avisos.nova(c, request.user)
         return Response(self.get_serializer(c).data, status=201)
 
     def retrieve(self, request, *args, **kwargs):
@@ -508,7 +511,9 @@ class CotacaoViewSet(viewsets.ModelViewSet):
                 c.contra_prazo = int(request.data.get('prazo'))
             except (TypeError, ValueError):
                 return Response({'detail': 'Informe preço e prazo da contraproposta.'}, status=400)
-            if c.contra_prazo not in regras.PRAZOS or c.contra_preco <= 0:
+            # Prazo fixo, ou manter a data de pagamento que o vendedor pediu.
+            if (c.contra_prazo not in regras.PRAZOS and not (c.data_pagamento and c.contra_prazo == c.prazo_dias)) \
+                    or c.contra_preco <= 0:
                 return Response({'detail': 'Preço ou prazo inválido.'}, status=400)
             cond = request.data.get('condicao') or ''
             if cond not in dict(Cotacao.CONDICAO_CHOICES):
@@ -518,62 +523,66 @@ class CotacaoViewSet(viewsets.ModelViewSet):
         else:
             return Response({'detail': 'Ação inválida.'}, status=400)
         c.save()
+        avisos.decidida(c, request.user)
         return Response(self.get_serializer(c).data)
 
     @action(detail=True, methods=['post'])
     def responder(self, request, pk=None):
-        """Vendedor leva a contraproposta ao cliente: aceita → fila do interno; não aceita → encerra."""
+        """Vendedor leva a contraproposta ao cliente: aceita = pedido confirmado (fila do interno); não aceita → encerra."""
         c = self.get_object()
         if c.status != 'CONTRAPROPOSTA':
             return Response({'detail': 'Não há contraproposta aberta.'}, status=400)
         agora = timezone.now()
         c.respondida_em = agora
         if request.data.get('aceitar'):
-            c.status, c.aprovada_em = 'APROVADA', agora
+            c.status, c.aprovada_em = 'CONFIRMADA', agora
+            c.confirmada_por, c.confirmada_em = request.user, agora
         else:
             c.status = 'DESISTIU'
         c.save()
+        (avisos.confirmada if c.status == 'CONFIRMADA' else avisos.desistiu)(c, request.user)
         return Response(self.get_serializer(c).data)
 
-    def _conferir(self, c: Cotacao) -> Response | None:
-        try:
-            ped = erp_agro.pedido(c.pedido_sga)
-        except Exception as exc:
-            return _erro_sga(exc)
-        if not ped:
-            return Response({'detail': f'Pedido {c.pedido_sga} não existe no SGA. Confira o número.'}, status=400)
-        itens = [i for i in ped['itens'] if i['produto'] == c.produto_cod]
-        lancado = {
-            'cliente': ped['cliente'],
-            'produto': c.produto_cod if itens else (ped['itens'][0]['produto'] if ped['itens'] else None),
-            'volume_t': round(sum(i['toneladas'] for i in itens), 2) if itens else 0,
-            'preco': itens[0]['preco'] if itens else None,
-            'prazo': ped['prazo'],
-        }
-        aprovado = {'cliente': c.produtor.cliente_sga, 'produto': c.produto_cod, 'volume_t': float(c.volume_t),
-                    'preco': float(c.preco_final), 'prazo': c.prazo_final}
-        dif = regras.conferir(aprovado, lancado)
-        c.conferencia = {'em': timezone.now().isoformat(timespec='seconds'), 'aprovado': aprovado, 'lancado': lancado,
-                         'prazo_texto': ped['prazo_texto'], 'situacao_sga': ped['situacao'], 'diferencas': dif}
-        c.divergente = bool(dif)
-        return None
+    @action(detail=True, methods=['post'])
+    def confirmar(self, request, pk=None):
+        """10/12/2026: aprovada, o vendedor confirma o pedido com o cliente → fila do interno (ou o cliente desistiu)."""
+        c = self.get_object()
+        if c.status != 'APROVADA':
+            return Response({'detail': 'Só cotação aprovada pode ser confirmada.'}, status=400)
+        dono = (c.vendedor and c.vendedor.user_id == request.user.pk) or c.autor_id == request.user.pk
+        if not (dono or eh_gestor(request.user)):
+            return Response({'detail': 'Só o vendedor da cotação (ou o gestor) confirma o pedido.'}, status=403)
+        agora = timezone.now()
+        if request.data.get('confirmar', True) in (False, 'false', 0, '0'):
+            c.status = 'DESISTIU'
+            c.recado = (request.data.get('motivo') or c.recado or '').strip()
+        else:
+            c.status, c.confirmada_por, c.confirmada_em = 'CONFIRMADA', request.user, agora
+        c.save()
+        (avisos.confirmada if c.status == 'CONFIRMADA' else avisos.desistiu)(c, request.user)
+        return Response(self.get_serializer(c).data)
 
     @action(detail=True, methods=['post'], permission_classes=[EhInterno])
     def lancar(self, request, pk=None):
+        """Vincula ao pedido do SGA pelo número (o app também acha sozinho: vinculo.py)."""
         c = self.get_object()
-        if c.status not in ('APROVADA', 'LANCADA'):
-            return Response({'detail': 'Só cotação aprovada vai para o SGA.'}, status=400)
+        if c.status not in ('CONFIRMADA', 'LANCADA'):
+            return Response({'detail': 'Só pedido confirmado pelo vendedor vai para o SGA.'}, status=400)
         if not c.produtor.cliente_sga:
             return Response({'detail': 'Cadastre o cliente no SGA primeiro (fila de cadastro).'}, status=400)
         try:
-            c.pedido_sga = int(request.data.get('pedido'))
+            pedido = int(request.data.get('pedido'))
         except (TypeError, ValueError):
             return Response({'detail': 'Informe o nº do pedido no SGA.'}, status=400)
-        erro = self._conferir(c)
+        outra = Cotacao.objects.filter(pedido_sga=pedido).exclude(pk=c.pk).first()
+        if outra:
+            return Response({'detail': f'O pedido {pedido} já está ligado à cotação de {outra.produtor.nome}.'}, status=400)
+        try:
+            erro = vinculo.vincular(c, pedido, por=request.user)
+        except Exception as exc:
+            return _erro_sga(exc)
         if erro:
-            return erro
-        c.status, c.lancado_por, c.lancado_em = 'LANCADA', request.user, timezone.now()
-        c.save()
+            return Response({'detail': erro}, status=400)
         return Response(self.get_serializer(c).data)
 
     @action(detail=True, methods=['post'], permission_classes=[EhInterno])
@@ -583,13 +592,41 @@ class CotacaoViewSet(viewsets.ModelViewSet):
         if not c.pedido_sga:
             return Response({'detail': 'Cotação ainda sem pedido no SGA.'}, status=400)
         antes = c.divergente
-        erro = self._conferir(c)
+        try:
+            erro = vinculo.conferir_pedido(c)
+        except Exception as exc:
+            return _erro_sga(exc)
         if erro:
-            return erro
+            return Response({'detail': erro}, status=400)
         if antes and not c.divergente:
             c.corrigido_em = timezone.now()  # conta no painel: lançado diferente e corrigido no SGA
         c.save()
         return Response(self.get_serializer(c).data)
+
+
+# ── Avisos (sino) ───────────────────────────────────────────────────────────
+
+class NotificacaoAgroViewSet(viewsets.GenericViewSet):
+    serializer_class = NotificacaoAgroSerializer
+    permission_classes = [IsAuthenticated]  # cada um só vê os seus; sem 403 no polling do sino
+
+    def get_queryset(self):
+        limite = timezone.now() - timedelta(days=60)
+        return (NotificacaoAgro.objects.filter(usuario=self.request.user, criado_em__gte=limite)
+                .select_related('usuario', 'cotacao__produtor', 'cotacao__vendedor__user', 'cotacao__autor'))
+
+    def list(self, request):
+        return Response(self.get_serializer(self.get_queryset()[:100], many=True).data)
+
+    @action(detail=False, methods=['post'])
+    def marcar_como_lido(self, request):
+        ids = request.data.get('notificacao_ids')
+        qs = self.get_queryset().filter(lido=False)
+        if ids != 'todas':
+            if not isinstance(ids, list):
+                return Response({'detail': 'notificacao_ids: lista de ids ou "todas".'}, status=400)
+            qs = qs.filter(id__in=[int(i) for i in ids if str(i).isdigit()])
+        return Response({'marcadas': qs.update(lido=True)})
 
 
 # ── Minhas vendas ───────────────────────────────────────────────────────────
@@ -627,7 +664,13 @@ class FilaView(APIView):
         cadastros = (Produtor.objects.filter(cadastro='PROSPECT', cotacoes__status__in=Cotacao.ABERTOS)
                      .distinct().select_related('vendedor__user__colaborador').order_by('criado_em'))
         ajustes = Produtor.objects.exclude(ajuste_cadastro='').select_related('vendedor__user__colaborador').order_by('ajuste_pedido_em')
-        pedidos = Cotacao.objects.filter(status='APROVADA').select_related('produtor', 'vendedor__user').order_by('aprovada_em')
+        # Antes de listar, tenta achar no SGA os pedidos já lançados (no máximo 1 vez por minuto).
+        if cache.add('comercialAgro:vinculo_fila', 1, 60):
+            try:
+                vinculo.vincular_pendentes()
+            except Exception as exc:
+                logger.warning('Comercial Agro: vínculo automático na fila falhou: %s', exc)
+        pedidos = Cotacao.objects.filter(status='CONFIRMADA').select_related('produtor', 'vendedor__user').order_by('confirmada_em')
         divergentes = Cotacao.objects.filter(status='LANCADA', divergente=True).select_related('produtor', 'vendedor__user')
         lancadas_hoje = Cotacao.objects.filter(lancado_em__gte=inicio).count()
         ctx = {'request': request}
@@ -637,8 +680,9 @@ class FilaView(APIView):
             'pedidos': CotacaoSerializer(pedidos, many=True).data,
             'divergentes': CotacaoSerializer(divergentes, many=True).data,
             'lancadas_hoje': lancadas_hoje,
+            'a_confirmar': Cotacao.objects.filter(status='APROVADA').count(),
             'tempo_medio_h': _media_horas(Cotacao.objects.filter(lancado_em__gte=inicio - timedelta(days=30),
-                                                                 aprovada_em__isnull=False), 'aprovada_em', 'lancado_em'),
+                                                                 confirmada_em__isnull=False), 'confirmada_em', 'lancado_em'),
         })
 
 
@@ -678,7 +722,7 @@ class PainelView(APIView):
         prospects = Produtor.objects.filter(origem='PROSPECT', criado_em__gte=ini, criado_em__lt=fim).count()
 
         cot_mes = Cotacao.objects.filter(criado_em__gte=mes_ini)
-        aprovadas = cot_mes.filter(status__in=('APROVADA', 'LANCADA'))
+        aprovadas = cot_mes.filter(status__in=('APROVADA', 'CONFIRMADA', 'LANCADA'))
         lancadas = cot_mes.filter(status='LANCADA').count()
         descontos, avista, pesos = 0.0, 0.0, 0.0
         for c in aprovadas:
@@ -713,9 +757,10 @@ class PainelView(APIView):
             'resposta_media_h': _media_horas(cot_mes.filter(decidido_em__isnull=False, aprovada_direto=False),
                                              'criado_em', 'decidido_em'),
             'lancamento': {
-                'pendentes': Cotacao.objects.filter(status='APROVADA').count()
+                'pendentes': Cotacao.objects.filter(status='CONFIRMADA').count()
                 + Produtor.objects.filter(cadastro='PROSPECT', cotacoes__status__in=Cotacao.ABERTOS).distinct().count(),
-                'tempo_medio_h': _media_horas(cot_mes.filter(lancado_em__isnull=False), 'aprovada_em', 'lancado_em'),
+                'tempo_medio_h': _media_horas(cot_mes.filter(lancado_em__isnull=False, confirmada_em__isnull=False), 'confirmada_em', 'lancado_em'),
+                'a_confirmar': Cotacao.objects.filter(status='APROVADA').count(),
                 'divergentes': Cotacao.objects.filter(status='LANCADA', divergente=True).count(),
             },
             'sem_contato': None,

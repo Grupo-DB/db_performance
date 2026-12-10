@@ -300,6 +300,28 @@ def pedido(numero: int) -> dict | None:
     return p
 
 
+def pedidos_do_cliente(cliente: int, produto: int, desde: date) -> list[dict]:
+    """Pedidos ativos (PEDSIT 0) do cliente com o produto, feitos a partir de `desde`.
+
+    Para achar sozinho o pedido que o interno lançou para uma cotação confirmada.
+    """
+    linhas = base._limpar(base._rows(f"""
+        SELECT P.PEDNUM numero, CAST(P.PEDDATA AS DATE) data, P.PEDPGTOPRAZOST prazo_texto,
+               SUM({_TONS}) volume_t
+        FROM PEDIDO P
+        JOIN ITEMPEDIDO I ON I.IPEDPED = P.PEDNUM
+        JOIN ESTOQUE E ON E.ESTQCOD = I.IPEDESTQ
+        WHERE P.PEDCLI = :cli AND I.IPEDESTQ = :prod AND P.PEDSIT = 0 AND P.PEDDATA >= '{_d(desde)}'
+        GROUP BY P.PEDNUM, P.PEDDATA, P.PEDPGTOPRAZOST
+        ORDER BY P.PEDNUM
+    """, cli=int(cliente), prod=int(produto)))
+    for p in linhas:
+        p['volume_t'] = round(float(p['volume_t'] or 0), 2)
+        p['data'] = str(p['data'])[:10] if p.get('data') else None
+        p['prazo_texto'] = (p.get('prazo_texto') or '').strip()
+    return linhas
+
+
 # ── Mercado por município (cruza com o IBGE pelo CIDADE.CIDCODIBGE do cliente) ──
 
 def vendas_por_municipio(desde: date, ate: date, repcods=None) -> dict[int, dict]:

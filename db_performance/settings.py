@@ -400,6 +400,12 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'push.avisos_comercial.bi_fechamento_dia',
         'schedule': crontab(hour=21, minute=30, day_of_week='mon-fri'),
     },
+    # Comercial Agro: cotação confirmada pelo vendedor ↔ pedido lançado no SGA (vincula sozinho e avisa),
+    # a cada 10 min das 07h às 19h de Brasília, segunda a sábado.
+    'agro-vincular-pedidos': {
+        'task': 'comercialAgro.tasks.vincular_pedidos',
+        'schedule': crontab(minute='*/10', hour='10-22', day_of_week='mon-sat'),
+    },
     'push-inativos-semanal': {
         'task': 'push.avisos_comercial.inativos_semanal',
         'schedule': crontab(hour=11, minute=0, day_of_week='mon'),

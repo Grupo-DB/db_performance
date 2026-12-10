@@ -12,6 +12,14 @@ APROVAR_TODAS = True
 TAXA_MENSAL = 0.012
 
 PRAZOS = (0, 30, 60, 90)
+# 10/12/2026: além dos prazos fixos, uma data de pagamento escolhida no calendário.
+PRAZO_MAX_DIAS = 365
+# Conferência com data marcada: os dias do pedido no SGA contam da data DO PEDIDO, e o
+# interno arredonda; até 3 dias de diferença não é divergência.
+TOLERANCIA_DATA_DIAS = 3
+# Vínculo automático: pedido do SGA do mesmo cliente e produto lançado a partir deste
+# número de dias antes da confirmação (o interno às vezes lança antes do vendedor confirmar no app).
+VINCULO_FOLGA_DIAS = 2
 CULTURAS = ('Soja', 'Milho', 'Arroz', 'Trigo', 'Pastagem')
 
 # Grupos de almoxarifado dos produtos agro no SGA (mesma lista das comissões / simples remessa).
@@ -75,6 +83,23 @@ def precisa_aprovacao(preco, prazo_dias: int, padrao) -> bool:
     return a_vista(preco, prazo_dias) < float(padrao) - 0.005
 
 
+def prazo_ate(data_pagamento: date, hoje: date) -> int:
+    """Dias de hoje até a data combinada (0 = hoje, à vista)."""
+    return max(0, (data_pagamento - hoje).days)
+
+
+def escolher_pedido(candidatos: list[dict], volume_t: float) -> dict | None:
+    """Entre os pedidos do SGA do mesmo cliente e produto, o que é desta cotação.
+
+    Um só: é ele. Vários: só se exatamente um tiver o volume da cotação (±0,05 t);
+    senão fica para o interno escolher (devolve None).
+    """
+    if len(candidatos) == 1:
+        return candidatos[0]
+    iguais = [c for c in candidatos if abs(float(c.get('volume_t') or 0) - float(volume_t)) <= 0.05]
+    return iguais[0] if len(iguais) == 1 else None
+
+
 def primeiro_do_mes(d: date) -> date:
     return d.replace(day=1)
 
@@ -103,7 +128,7 @@ def conferir(cotacao: dict, pedido: dict) -> list[dict]:
     comparar('produto', cotacao.get('produto'), pedido.get('produto'))
     comparar('volume_t', cotacao.get('volume_t'), pedido.get('volume_t'), tol=0.05)
     comparar('preco', cotacao.get('preco'), pedido.get('preco'), tol=0.005)
-    comparar('prazo', cotacao.get('prazo'), pedido.get('prazo'))
+    comparar('prazo', cotacao.get('prazo'), pedido.get('prazo'), tol=cotacao.get('prazo_tol', 0))
     return dif
 
 

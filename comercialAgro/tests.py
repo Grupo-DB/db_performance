@@ -7,7 +7,7 @@ from django.test import SimpleTestCase, TestCase
 from rest_framework.test import APIClient
 
 from . import regras
-from .models import Contato, Cotacao, Produtor, VendedorAgro
+from .models import Contato, Cotacao, NotificacaoAgro, Produtor, VendedorAgro
 
 PRODUTOS = [{'cod': 1, 'descricao': 'CALCARIO AGRICOLA GRANEL', 'unidade': 'TN', 'preco_padrao': 92.0, 'preco_cliente': False}]
 
@@ -29,6 +29,14 @@ class RegrasTests(SimpleTestCase):
         with mock.patch.object(regras, 'APROVAR_TODAS', False):
             self.assertFalse(regras.precisa_aprovacao(92, 0, 92))
             self.assertTrue(regras.precisa_aprovacao(92, 30, 92))  # prazo come o preço
+
+    def test_escolher_pedido_e_prazo_ate(self):
+        self.assertEqual(regras.prazo_ate(date(2027, 3, 1), date(2027, 1, 30)), 30)
+        self.assertEqual(regras.prazo_ate(date(2027, 1, 1), date(2027, 1, 30)), 0)
+        self.assertEqual(regras.escolher_pedido([{'numero': 5, 'volume_t': 1}], 99)['numero'], 5)
+        dois = [{'numero': 5, 'volume_t': 40}, {'numero': 6, 'volume_t': 120.02}]
+        self.assertEqual(regras.escolher_pedido(dois, 120)['numero'], 6)
+        self.assertIsNone(regras.escolher_pedido(dois, 70))
 
     def test_prazo_e_conferencia(self):
         self.assertEqual([regras.prazo_em_dias(t) for t in ('1', '', '30', '15/30/45', 'x')], [0, 0, 30, 45, None])
@@ -143,7 +151,9 @@ class FluxoTests(TestCase):
                                                                'condicao': 'SINAL30', 'recado': 'Ofereça a coleta'})
         self.assertEqual(r.data['status'], 'CONTRAPROPOSTA')
         r = v.post(f'/comercialAgro/cotacoes/{cid}/responder/', {'aceitar': True}, format='json')
-        self.assertEqual((r.data['status'], r.data['preco_final'], r.data['prazo_final']), ('APROVADA', '89.00', 60))
+        # Aceitar a contraproposta já é o pedido confirmado: vai direto para a fila do interno.
+        self.assertEqual((r.data['status'], r.data['preco_final'], r.data['prazo_final']), ('CONFIRMADA', '89.00', 60))
+        self.assertEqual(NotificacaoAgro.objects.filter(usuario=self.interno, tipo='CONFIRMADA').count(), 1)
 
         # Interno: cadastro do prospect antes do pedido.
         i = self.cli(self.interno)
@@ -164,6 +174,68 @@ class FluxoTests(TestCase):
             r = i.post(f'/comercialAgro/cotacoes/{cid}/conferir/')
         self.assertFalse(r.data['divergente'])
         self.assertIsNotNone(r.data['corrigido_em'])
+
+    def test_data_de_pagamento_confirmacao_e_vinculo_automatico(self, *_):
+        from datetime import timedelta
+        from django.utils import timezone
+        from . import vinculo
+        hoje = timezone.localdate()
+        p = Produtor.objects.create(nome='Boa Vista', cliente_sga=10, cadastro='CADASTRADO', origem='SGA', vendedor=self.vend)
+        v, g, i = self.cli(self.vend_user), self.cli(self.gestor), self.cli(self.interno)
+        base = {'produtor': p.id, 'produto_cod': 1, 'volume_t': '120', 'retirada': '2027-05-15', 'preco': '92'}
+
+        # Data no passado e prazo fora da lista são recusados; data válida vira o prazo em dias.
+        self.assertEqual(v.post('/comercialAgro/cotacoes/', {**base, 'data_pagamento': str(hoje - timedelta(days=1))}, format='json').status_code, 400)
+        self.assertEqual(v.post('/comercialAgro/cotacoes/', {**base, 'prazo_dias': 45}, format='json').status_code, 400)
+        alvo = hoje + timedelta(days=45)
+        r = v.post('/comercialAgro/cotacoes/', {**base, 'prazo_dias': 0, 'data_pagamento': str(alvo)}, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        cid = r.data['id']
+        self.assertEqual((r.data['prazo_dias'], r.data['data_pagamento']), (45, str(alvo)))
+        self.assertEqual(NotificacaoAgro.objects.filter(usuario=self.gestor, tipo='NOVA').count(), 1)
+
+        # Gestor aprova → vendedor avisado para confirmar; interno ainda não vê.
+        self.assertEqual(g.post(f'/comercialAgro/cotacoes/{cid}/decidir/', {'acao': 'aprovar'}).data['status'], 'APROVADA')
+        self.assertTrue(NotificacaoAgro.objects.filter(usuario=self.vend_user, tipo='APROVADA').exists())
+        with mock.patch('comercialAgro.erp_agro.pedidos_do_cliente', return_value=[]):
+            self.assertEqual(len(i.get('/comercialAgro/fila/').data['pedidos']), 0)
+        self.assertEqual(i.post(f'/comercialAgro/cotacoes/{cid}/lancar/', {'pedido': 777}).status_code, 400)
+
+        # Outro vendedor não confirma; o dono confirma → fila do interno + aviso.
+        outro = VendedorAgro.objects.create(user=User.objects.create_user('julio'), repcods=[34])
+        self.assertEqual(self.cli(outro.user).post(f'/comercialAgro/cotacoes/{cid}/confirmar/').status_code, 404)
+        r = v.post(f'/comercialAgro/cotacoes/{cid}/confirmar/', {'confirmar': True}, format='json')
+        self.assertEqual(r.data['status'], 'CONFIRMADA')
+        self.assertTrue(NotificacaoAgro.objects.filter(usuario=self.interno, tipo='CONFIRMADA').exists())
+
+        # O interno lança no SGA; o app acha o pedido e vincula sozinho (prazo conta da data do pedido).
+        lido = {'numero': 9001, 'cliente': 10, 'data': hoje, 'prazo': 44, 'prazo_texto': '44', 'situacao': 0,
+                'itens': [{'produto': 1, 'descricao': 'x', 'toneladas': 120.0, 'preco': 92.0}]}
+        with mock.patch('comercialAgro.erp_agro.pedidos_do_cliente', return_value=[{'numero': 9001, 'volume_t': 120.0}]), \
+                mock.patch('comercialAgro.erp_agro.pedido', return_value=lido):
+            self.assertEqual(vinculo.vincular_pendentes()['vinculadas'], 1)
+        c = Cotacao.objects.get(pk=cid)
+        self.assertEqual((c.status, c.pedido_sga, c.vinculo_automatico, c.divergente), ('LANCADA', 9001, True, False))
+        self.assertTrue(NotificacaoAgro.objects.filter(usuario=self.vend_user, tipo='LANCADA').exists())
+
+        # Sino: lista só os meus e marca como lido.
+        r = v.get('/comercialAgro/notificacoes/')
+        self.assertEqual({n['tipo'] for n in r.data}, {'APROVADA', 'LANCADA'})
+        self.assertEqual(v.post('/comercialAgro/notificacoes/marcar_como_lido/', {'notificacao_ids': 'todas'}, format='json').data['marcadas'], 2)
+        self.assertEqual(self.cli(self.outro).get('/comercialAgro/notificacoes/').data, [])
+
+    def test_varios_pedidos_ficam_para_o_interno_escolher(self, *_):
+        from django.utils import timezone
+        from . import vinculo
+        p = Produtor.objects.create(nome='Boa Vista', cliente_sga=10, cadastro='CADASTRADO', origem='SGA')
+        c = Cotacao.objects.create(produtor=p, vendedor=self.vend, produto_cod=1, produto_nome='x', volume_t=50,
+                                   retirada=date(2027, 5, 1), preco=90, prazo_dias=0, status='CONFIRMADA',
+                                   confirmada_em=timezone.now())
+        cand = [{'numero': 1, 'volume_t': 30.0}, {'numero': 2, 'volume_t': 80.0}]
+        with mock.patch('comercialAgro.erp_agro.pedidos_do_cliente', return_value=cand):
+            self.assertEqual(vinculo.vincular_pendentes()['vinculadas'], 0)
+        c.refresh_from_db()
+        self.assertEqual((c.status, [x['numero'] for x in c.candidatos]), ('CONFIRMADA', [1, 2]))
 
     def test_recusa_exige_motivo_e_listas_por_papel(self, *_):
         p = Produtor.objects.create(nome='Boa Vista', cliente_sga=10, cadastro='CADASTRADO', origem='SGA')

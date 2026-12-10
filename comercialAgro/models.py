@@ -181,12 +181,13 @@ class Cotacao(models.Model):
     STATUS_CHOICES = [
         ('AGUARDANDO', 'Aguardando o gestor'),
         ('CONTRAPROPOSTA', 'Contraproposta para responder'),
-        ('APROVADA', 'Aprovada · aguardando lançamento'),
+        ('APROVADA', 'Aprovada · vendedor confirma o pedido'),
+        ('CONFIRMADA', 'Pedido confirmado · aguardando lançamento'),
         ('LANCADA', 'Lançada no SGA'),
         ('RECUSADA', 'Recusada'),
         ('DESISTIU', 'Cliente não aceitou'),
     ]
-    ABERTOS = ('AGUARDANDO', 'CONTRAPROPOSTA', 'APROVADA')
+    ABERTOS = ('AGUARDANDO', 'CONTRAPROPOSTA', 'APROVADA', 'CONFIRMADA')
     CONDICAO_CHOICES = [
         ('', 'Sem condição'),
         ('SINAL30', 'Sinal de 30% na programação'),
@@ -208,6 +209,9 @@ class Cotacao(models.Model):
     preco = models.DecimalField(max_digits=10, decimal_places=2, help_text='R$/t FOB fábrica')
     preco_padrao = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     prazo_dias = models.PositiveSmallIntegerField(default=0)
+    # 10/12/2026: data combinada com o cliente em vez de 30/60/90. O prazo_dias passa a ser
+    # os dias de hoje até ela (é o que entra no equivalente à vista e na conferência).
+    data_pagamento = models.DateField(null=True, blank=True)
     justificativa = models.TextField(blank=True, default='')
     pendencia_credito = models.CharField(max_length=200, blank=True, default='')
 
@@ -220,7 +224,11 @@ class Cotacao(models.Model):
     contra_condicao = models.CharField(max_length=12, choices=CONDICAO_CHOICES, blank=True, default='')
     recado = models.TextField(blank=True, default='')
     respondida_em = models.DateTimeField(null=True, blank=True)
-    aprovada_em = models.DateTimeField(null=True, blank=True, help_text='Entrou na fila do interno')
+    aprovada_em = models.DateTimeField(null=True, blank=True, help_text='Aprovada pelo gestor (ou na hora)')
+
+    # 10/12/2026: aprovada, o vendedor confirma o pedido com o cliente; só aí entra na fila do interno.
+    confirmada_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    confirmada_em = models.DateTimeField(null=True, blank=True, help_text='Entrou na fila do interno')
 
     # Lançamento no SGA pelo interno e conferência
     pedido_sga = models.IntegerField(null=True, blank=True, db_index=True)
@@ -229,6 +237,9 @@ class Cotacao(models.Model):
     conferencia = models.JSONField(default=dict, blank=True)
     divergente = models.BooleanField(default=False)
     corrigido_em = models.DateTimeField(null=True, blank=True)
+    # Vínculo com o pedido achado sozinho no SGA (cliente + produto, lançado depois da confirmação).
+    vinculo_automatico = models.BooleanField(default=False)
+    candidatos = models.JSONField(default=list, blank=True, help_text='Pedidos do SGA que podem ser desta cotação (mais de um)')
 
     criado_em = models.DateTimeField(auto_now_add=True)
     atualizado_em = models.DateTimeField(auto_now=True)
@@ -356,3 +367,28 @@ class UnidadeCalcario(models.Model):
 
     class Meta:
         unique_together = [('cnpj', 'municipio_ibge')]
+
+
+class NotificacaoAgro(models.Model):
+    """Aviso no sino (e push no celular) de cada passo da cotação."""
+
+    TIPOS = [
+        ('NOVA', 'Cotação para aprovar'),
+        ('APROVADA', 'Aprovada: confirmar o pedido'),
+        ('CONTRAPROPOSTA', 'Contraproposta do gestor'),
+        ('RECUSADA', 'Recusada'),
+        ('DESISTIU', 'Cliente não aceitou'),
+        ('CONFIRMADA', 'Pedido confirmado: lançar no SGA'),
+        ('LANCADA', 'Lançada no SGA'),
+        ('DIVERGENTE', 'Pedido do SGA diferente da cotação'),
+    ]
+
+    usuario = models.ForeignKey(User, on_delete=models.CASCADE, related_name='notificacoes_agro')
+    cotacao = models.ForeignKey(Cotacao, on_delete=models.CASCADE, related_name='notificacoes')
+    tipo = models.CharField(max_length=15, choices=TIPOS)
+    mensagem = models.CharField(max_length=300)
+    lido = models.BooleanField(default=False, db_index=True)
+    criado_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ('-criado_em', '-id')
