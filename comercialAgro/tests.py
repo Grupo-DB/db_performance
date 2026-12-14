@@ -419,7 +419,10 @@ class CarregadoTests(SimpleTestCase):
             ('2026-04-01', nat_ok, 34, 'Agronegocio', 7.0, 700.0, True, False, 6),       # faturou, não carregou
         ]
         return pd.DataFrame([{'DATA': pd.Timestamp(d), 'NATUREZA': n, 'REP_COD': r, 'SEGMENTO': s, 'TN': t,
-                              'VALOR': v, 'FAT': f, 'CARR': c, 'NFCOD': nf} for d, n, r, s, t, v, f, c, nf in linhas])
+                              'VALOR': v, 'FAT': f, 'CARR': c, 'NFCOD': nf, 'TIPO_NF': 'S', 'MES': d[:7], 'QTD': t,
+                              'REPRESENTANTE': f'REP {r}', 'CLIENTE': f'CLI {nf}', 'FILIAL': 'MATRIZ', 'REGIAO': '',
+                              'GRUPO_GESTAO': 'CALCARIO', 'PRODUTO': 'Calcario', 'UNIDADE': 'TN', 'NATUREZA_': n}
+                             for d, n, r, s, t, v, f, c, nf in linhas])
 
     def test_soma_como_o_bi(self):
         from . import erp_agro
@@ -428,10 +431,17 @@ class CarregadoTests(SimpleTestCase):
         self.assertEqual(r['toneladas'], 160.0)
         self.assertEqual(r['agro_t'], 150.0)
         self.assertEqual(r['notas'], 3)
+        self.assertEqual(r['notas_agro'], 2)
         self.assertEqual(r['valor'], 16200.0)
         self.assertEqual(r['valor_agro'], 14200.0)   # só o segmento Agronegócio, como a linha da tabela do BI   # todas as notas do rep nas naturezas do BI, como "Vendas realizadas"
         self.assertEqual(r['mensal'][1]['toneladas'], 110.0)
         self.assertEqual(r['mensal'][2]['toneladas'], 50.0)
+        # painel "como o BI": só o segmento Agronegócio, pela mesma montar() do BI
+        self.assertEqual(r['bi']['totais']['valor'], 14200.0)
+        self.assertEqual(r['bi']['totais']['carregamento_t'], 150.0)
+        self.assertEqual(r['bi']['totais']['faturamento'], 9700.0)
+        self.assertEqual(r['bi']['meses'], ['2026-02', '2026-03', '2026-04'])
+        self.assertEqual({v['cliente'] for v in r['bi']['vendas']}, {'CLI 1', 'CLI 3', 'CLI 6'})
 
     def test_sem_codigo_nao_le_o_sga(self):
         from . import erp_agro

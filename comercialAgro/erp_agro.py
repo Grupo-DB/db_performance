@@ -187,7 +187,7 @@ def carregado(repcods, ano: int, hoje: date | None = None) -> dict:
     desde, ate = date(ano, 1, 1), min(hoje, date(ano, 12, 31))
     reps = None if repcods is None else {int(r) for r in repcods}   # None = todos os representantes
     mensal = [{'mes': m, 'toneladas': 0.0} for m in range(1, 13)]
-    vazio = {'ano': ano, 'desde': desde, 'ate': ate, 'toneladas': 0.0, 'agro_t': 0.0, 'valor': 0.0, 'valor_agro': 0.0,
+    vazio = {'ano': ano, 'desde': desde, 'ate': ate, 'toneladas': 0.0, 'agro_t': 0.0, 'valor': 0.0, 'valor_agro': 0.0, 'notas_agro': 0, 'bi': None,
              'notas': 0, 'mensal': mensal}
     if (reps is not None and not reps) or desde > ate:
         return vazio
@@ -199,6 +199,11 @@ def carregado(repcods, ano: int, hoje: date | None = None) -> dict:
     if reps is not None:
         d = d[d.REP_COD.isin(reps)]
     car = d[d.CARR]
+    # 14/12/2026 ("faça o mesmo que o BI aqui"): a página Vendas do BI com Segmento = Agronegócio, montada
+    # pela MESMA função do BI (cards + segmento › representante › cliente com o valor de cada mês).
+    ag = d[d.SEGMENTO == 'Agronegocio']
+    m = bi.montar(ag, ag, desde, ate)
+    painel_bi = {'totais': m['totais'], 'vendas': m['vendas'], 'meses': [x['mes'] for x in m['mensal']]}
     for mes, t in car.groupby(car.DATA.dt.month).TN.sum().items():
         mensal[int(mes) - 1]['toneladas'] = round(float(t), 1)
     return {
@@ -212,6 +217,9 @@ def carregado(repcods, ano: int, hoje: date | None = None) -> dict:
         # (Ildomar: R$ 14,92 mi × R$ 15,17 mi do card, que soma todos os segmentos). É o que a tela mostra.
         'valor_agro': round(float(d[d.SEGMENTO == 'Agronegocio'].VALOR.sum()), 2),
         'notas': int(car.NFCOD.nunique()),
+        # 14/12/2026: a tela mostra o segmento Agronegócio (em "Toda a equipe" o total seria a empresa inteira)
+        'notas_agro': int(car[car.SEGMENTO == 'Agronegocio'].NFCOD.nunique()),
+        'bi': painel_bi,
     }
 
 
