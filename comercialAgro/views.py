@@ -653,6 +653,19 @@ class VendasView(APIView):
         return Response(dados)
 
 
+class CarregadoView(APIView):
+    """Carregado no ano pelas notas, com as regras do BI Comercial (ver erp_agro.carregado)."""
+    permission_classes = [TemAcesso]
+
+    def get(self, request):
+        hoje = timezone.localdate()
+        ano = int(request.query_params.get('ano') or hoje.year)
+        try:
+            return Response(erp_agro.carregado(_repcods_de(request), ano, hoje))
+        except Exception as exc:
+            return _erro_sga(exc)
+
+
 # ── Fila do interno ─────────────────────────────────────────────────────────
 
 class FilaView(APIView):

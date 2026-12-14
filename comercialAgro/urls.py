@@ -17,6 +17,7 @@ urlpatterns = [
     path('produtos/', views.ProdutosView.as_view()),
     path('custos/<int:produto>/', views.CustoHistoricoView.as_view()),
     path('vendas/', views.VendasView.as_view()),
+    path('vendas/carregado/', views.CarregadoView.as_view()),
     path('fila/', views.FilaView.as_view()),
     path('painel/', views.PainelView.as_view()),
     path('mercado/', views.MercadoView.as_view()),

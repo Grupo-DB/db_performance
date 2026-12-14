@@ -106,7 +106,7 @@ def preparar(raw: pd.DataFrame) -> pd.DataFrame:
         return pd.DataFrame(columns=['FILIAL', 'DATA', 'MES', 'NOTA', 'NFCOD', 'TIPO_NF', 'NATUREZA', 'CLIENTE',
                                      'CLIENTE_COD', 'CNPJ', 'CIDADE', 'CIDADE_FAT', 'UF_FAT', 'REPRESENTANTE',
                                      'PRODUTO', 'ESTOQUE', 'ESTOQUE_COD', 'UNIDADE', 'GRUPO', 'GRUPO_GESTAO',
-                                     'SEGMENTO', 'REGIAO', 'QTD', 'TN', 'VALOR', 'FAT', 'CARR'])
+                                     'SEGMENTO', 'REGIAO', 'QTD', 'TN', 'VALOR', 'FAT', 'CARR', 'REP_COD'])
     r = raw
     df = pd.DataFrame({
         'FILIAL': r.EMPRESAFILIAL.map(_txt),
@@ -135,6 +135,8 @@ def preparar(raw: pd.DataFrame) -> pd.DataFrame:
         'VALOR': pd.to_numeric(r.VALOR_PRODUTO, errors='coerce').fillna(0.0),
         'FAT': r.FATURAMENTO.map(_txt) == 'FATURAMENTO',
         'CARR': r.CARREGAMENTO.map(_txt) == 'CARREGAMENTO',
+        # 14/12/2026: código do representante (REPCOD) — o Comercial Agro filtra o carregado por ele.
+        'REP_COD': pd.to_numeric(r['REPRESENTANTE_CODIGO'] if 'REPRESENTANTE_CODIGO' in r else 0, errors='coerce').fillna(0).astype('int64'),
     })
     df['MES'] = df.DATA.dt.strftime('%Y-%m')
     return df

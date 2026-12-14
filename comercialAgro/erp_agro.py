@@ -161,6 +161,41 @@ def vendas(repcods, ano: int, hoje: date | None = None, detalhe: bool = False) -
     return out
 
 
+def carregado(repcods, ano: int, hoje: date | None = None) -> dict:
+    """Toneladas CARREGADAS no ano pelas notas fiscais, com as regras do BI Comercial.
+
+    14/12/2026, pedido do usuário: o "Vendido" desta tela conta pedido (pela data do pedido, inclusive o
+    que ainda não saiu) e não batia com o BI, que conta carregamento. Este número é o do BI Comercial
+    filtrado pelos REPCOD do vendedor: notas com a flag de carregamento, as naturezas que o BI deixa
+    marcadas e TODOS os produtos do representante (`agro_t` separa o segmento Agronegócio do BI).
+    Reaproveita a leitura e o cache do BI (a 1ª leitura do ano leva ~15 s).
+    """
+    from biComercial import comercial as bi
+    hoje = hoje or date.today()
+    desde, ate = date(ano, 1, 1), min(hoje, date(ano, 12, 31))
+    reps = {int(r) for r in repcods or []}
+    mensal = [{'mes': m, 'toneladas': 0.0} for m in range(1, 13)]
+    vazio = {'ano': ano, 'desde': desde, 'ate': ate, 'toneladas': 0.0, 'agro_t': 0.0, 'valor': 0.0,
+             'notas': 0, 'mensal': mensal}
+    if not reps or desde > ate:
+        return vazio
+    df = bi.ler_faturamento(desde, ate)
+    if df.empty:
+        return vazio
+    nat = bi.naturezas_padrao(sorted(df.NATUREZA.unique()))
+    d = df[df.NATUREZA.isin(nat) & df.REP_COD.isin(reps)]
+    car = d[d.CARR]
+    for mes, t in car.groupby(car.DATA.dt.month).TN.sum().items():
+        mensal[int(mes) - 1]['toneladas'] = round(float(t), 1)
+    return {
+        **vazio,
+        'toneladas': round(float(car.TN.sum()), 1),
+        'agro_t': round(float(car[car.SEGMENTO == 'Agronegocio'].TN.sum()), 1),
+        'valor': round(float(d[d.FAT].VALOR.sum()), 2),   # "Vendas realizadas" do BI, mesmas notas
+        'notas': int(car.NFCOD.nunique()),
+    }
+
+
 def _vendas_detalhe(repcods, ano: int, hoje: date, peds: list[dict]) -> dict:
     # 08/12/2026 — tela de Vendas modernizada: mês a mês × ano anterior, principais clientes e produtos.
     ant = pedidos(repcods, date(ano - 1, 1, 1), date(ano, 1, 1))

@@ -401,3 +401,40 @@ class VendasDetalheTests(SimpleTestCase):
         self.assertEqual(d['anterior_total_t'], 140)
         self.assertEqual([(c['cliente'], c['toneladas'], c['pedidos']) for c in d['clientes']], [(7, 50, 2), (8, 50, 1)])
         self.assertNotIn('mensal', simples)
+
+
+class CarregadoTests(SimpleTestCase):
+    """14/12/2026: carregado pelas notas, regras do BI, filtrado pelos REPCOD do vendedor."""
+
+    def _df(self):
+        import pandas as pd
+        from biComercial import comercial as bi
+        nat_ok, nat_fora = bi.NATUREZAS_PADRAO[5], 'Remessa Para Conserto (5.915)'
+        linhas = [  # (data, natureza, rep, segmento, t, valor, fat, carr, nfcod)
+            ('2026-02-10', nat_ok, 34, 'Agronegocio', 100.0, 9000.0, True, True, 1),
+            ('2026-02-11', nat_ok, 34, 'Construcao Civil', 10.0, 2000.0, True, True, 2),
+            ('2026-03-01', nat_ok, 34, 'Agronegocio', 50.0, 4500.0, False, True, 3),     # só carregamento
+            ('2026-03-02', nat_fora, 34, 'Agronegocio', 999.0, 1.0, True, True, 4),      # natureza fora do BI
+            ('2026-03-03', nat_ok, 77, 'Agronegocio', 500.0, 1.0, True, True, 5),        # outro representante
+            ('2026-04-01', nat_ok, 34, 'Agronegocio', 7.0, 700.0, True, False, 6),       # faturou, não carregou
+        ]
+        return pd.DataFrame([{'DATA': pd.Timestamp(d), 'NATUREZA': n, 'REP_COD': r, 'SEGMENTO': s, 'TN': t,
+                              'VALOR': v, 'FAT': f, 'CARR': c, 'NFCOD': nf} for d, n, r, s, t, v, f, c, nf in linhas])
+
+    def test_soma_como_o_bi(self):
+        from . import erp_agro
+        with mock.patch('biComercial.comercial.ler_faturamento', return_value=self._df()):
+            r = erp_agro.carregado([34], 2026, date(2026, 12, 14))
+        self.assertEqual(r['toneladas'], 160.0)
+        self.assertEqual(r['agro_t'], 150.0)
+        self.assertEqual(r['notas'], 3)
+        self.assertEqual(r['valor'], 11700.0)
+        self.assertEqual(r['mensal'][1]['toneladas'], 110.0)
+        self.assertEqual(r['mensal'][2]['toneladas'], 50.0)
+
+    def test_sem_codigo_nao_le_o_sga(self):
+        from . import erp_agro
+        with mock.patch('biComercial.comercial.ler_faturamento') as ler:
+            r = erp_agro.carregado([], 2026, date(2026, 12, 14))
+        ler.assert_not_called()
+        self.assertEqual(r['toneladas'], 0.0)
