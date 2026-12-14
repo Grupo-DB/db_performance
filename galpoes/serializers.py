@@ -28,6 +28,14 @@ class GalpaoSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({'altura_beiral_m': 'O beiral não pode ser mais alto que a cumeeira.'})
         return d
 
+    def validate_contorno(self, c):
+        ok = isinstance(c, list) and (len(c) == 0 or len(c) == 4) and all(
+            isinstance(p, list) and len(p) == 2 and all(isinstance(v, (int, float)) for v in p)
+            and -90 <= p[0] <= 90 and -180 <= p[1] <= 180 for p in c)
+        if not ok:
+            raise serializers.ValidationError('Contorno: 4 cantos [lat, lng].')
+        return c
+
 
 class MedicaoSerializer(serializers.ModelSerializer):
     criado_por_nome = serializers.SerializerMethodField()

@@ -49,3 +49,9 @@ class GalpoesApiTests(TestCase):
         self.assertEqual(r.status_code, 200)
         r = self.c.patch(f'/galpoes/galpoes/{self.g.id}/', {'altura_beiral_m': 20}, format='json')
         self.assertEqual(r.status_code, 400)
+
+    def test_contorno_quatro_cantos(self):
+        self.c.force_authenticate(self.gestor)
+        ok = [[-30.5, -53.4], [-30.51, -53.39], [-30.52, -53.4], [-30.51, -53.41]]
+        self.assertEqual(self.c.patch(f'/galpoes/galpoes/{self.g.id}/', {'contorno': ok}, format='json').status_code, 200)
+        self.assertEqual(self.c.patch(f'/galpoes/galpoes/{self.g.id}/', {'contorno': ok[:3]}, format='json').status_code, 400)
