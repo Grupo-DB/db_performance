@@ -439,3 +439,20 @@ class CarregadoTests(SimpleTestCase):
             r = erp_agro.carregado([], 2026, date(2026, 12, 14))
         ler.assert_not_called()
         self.assertEqual(r['toneladas'], 0.0)
+
+    def test_toda_a_equipe_soma_todos_os_representantes(self):
+        from . import erp_agro
+        with mock.patch('biComercial.comercial.ler_faturamento', return_value=self._df()):
+            r = erp_agro.carregado(None, 2026, date(2026, 12, 14))
+        self.assertEqual(r['toneladas'], 660.0)     # o rep 77 entra
+        self.assertEqual(r['valor_agro'], 14201.0)
+
+    def test_pedidos_sem_filtro_de_representante(self):
+        from . import erp_agro
+        from django.core.cache import cache
+        cache.clear()
+        with mock.patch('pedidosVenda.erp._rows', return_value=[]) as rows:
+            erp_agro.pedidos(None, date(2026, 1, 1), date(2027, 1, 1))
+            self.assertNotIn('PEDREP IN', rows.call_args[0][0])
+            erp_agro.pedidos([34], date(2026, 1, 1), date(2027, 1, 1))
+            self.assertIn('PEDREP IN (34)', rows.call_args[0][0])

@@ -88,6 +88,14 @@ def _erro_sga(exc):
                     status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
 
+def _repcods_ou_todos(request):
+    """Como _repcods_de, mas "Toda a equipe" (gestor/interno sem ?vendedor=) devolve None = todos os
+    representantes do SGA, como o BI (14/12/2026). Só nas telas de vendas/início."""
+    if ve_tudo(request.user) and not request.query_params.get('vendedor'):
+        return None
+    return _repcods_de(request)
+
+
 def _repcods_de(request) -> list[int]:
     """REPCOD que a tela mostra: os do vendedor logado, ou os de ?vendedor= (gestor/interno), ou todos."""
     u = request.user
@@ -165,7 +173,7 @@ class InicioView(APIView):
             'vendas': None,
         }
         try:
-            dados['vendas'] = erp_agro.vendas(_repcods_de(request), hoje.year, hoje)
+            dados['vendas'] = erp_agro.vendas(_repcods_ou_todos(request), hoje.year, hoje)
             dados['vendas'].pop('a_carregar', None)
             dados['vendas'].pop('sem_compra', None)
         except Exception as exc:  # o início abre mesmo com o SGA fora
@@ -638,7 +646,7 @@ class VendasView(APIView):
         hoje = timezone.localdate()
         ano = int(request.query_params.get('ano') or hoje.year)
         try:
-            dados = erp_agro.vendas(_repcods_de(request), ano, hoje, detalhe=True)
+            dados = erp_agro.vendas(_repcods_ou_todos(request), ano, hoje, detalhe=True)
         except Exception as exc:
             return _erro_sga(exc)
         vend = _vendedor_filtro(request)
@@ -661,7 +669,7 @@ class CarregadoView(APIView):
         hoje = timezone.localdate()
         ano = int(request.query_params.get('ano') or hoje.year)
         try:
-            return Response(erp_agro.carregado(_repcods_de(request), ano, hoje))
+            return Response(erp_agro.carregado(_repcods_ou_todos(request), ano, hoje))
         except Exception as exc:
             return _erro_sga(exc)
 

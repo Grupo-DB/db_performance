@@ -34,6 +34,16 @@ def _reps(repcods) -> str:
     return ','.join(str(x) for x in r) if r else '-1'
 
 
+def _filtro_reps(repcods) -> str:
+    """`AND P.PEDREP IN (...)`, ou nada quando `repcods` é None = todos os representantes do SGA
+    (14/12/2026: "Toda a equipe" do gestor/interno mostra o agro inteiro, como o BI)."""
+    return '' if repcods is None else f'AND P.PEDREP IN ({_reps(repcods)})'
+
+
+def _chave_reps(repcods) -> str:
+    return 'todos' if repcods is None else _reps(repcods)
+
+
 def _d(v: date) -> str:
     return v.strftime('%Y%m%d')  # o SQL Server do SGA recusa '2026-01-01' (erro 242)
 
@@ -98,7 +108,7 @@ _SQL_PEDIDOS = f"""
         JOIN ITEMPEDIDO I ON I.IPEDPED = P.PEDNUM
         JOIN ESTOQUE E ON E.ESTQCOD = I.IPEDESTQ
         JOIN CLIENTE C ON C.CLICOD = P.PEDCLI
-        WHERE P.PEDSIT = 0 AND E.ESTQGALM IN ({_AGRO}) AND P.PEDREP IN ({{reps}})
+        WHERE P.PEDSIT = 0 AND E.ESTQGALM IN ({_AGRO}) {{filtro}}
           AND P.PEDDATA >= :desde AND P.PEDDATA < :ate
         GROUP BY P.PEDNUM, P.PEDCLI, C.CLINOME, P.PEDREP, CAST(P.PEDDATA AS DATE)
     ) G
@@ -106,10 +116,10 @@ _SQL_PEDIDOS = f"""
 
 
 def pedidos(repcods, desde: date, ate: date) -> list[dict]:
-    chave = f'comercialAgro:pedidos:{_reps(repcods)}:{desde}:{ate}'
+    chave = f'comercialAgro:pedidos:{_chave_reps(repcods)}:{desde}:{ate}'
     linhas = cache.get(chave)
     if linhas is None:
-        linhas = base._limpar(base._rows(_SQL_PEDIDOS.format(reps=_reps(repcods)), desde=_d(desde), ate=_d(ate)))
+        linhas = base._limpar(base._rows(_SQL_PEDIDOS.format(filtro=_filtro_reps(repcods)), desde=_d(desde), ate=_d(ate)))
         for l in linhas:
             l['toneladas'] = round(float(l['toneladas'] or 0), 2)
             l['valor'] = round(float(l['valor'] or 0), 2)
@@ -175,17 +185,19 @@ def carregado(repcods, ano: int, hoje: date | None = None) -> dict:
     from biComercial import comercial as bi
     hoje = hoje or date.today()
     desde, ate = date(ano, 1, 1), min(hoje, date(ano, 12, 31))
-    reps = {int(r) for r in repcods or []}
+    reps = None if repcods is None else {int(r) for r in repcods}   # None = todos os representantes
     mensal = [{'mes': m, 'toneladas': 0.0} for m in range(1, 13)]
     vazio = {'ano': ano, 'desde': desde, 'ate': ate, 'toneladas': 0.0, 'agro_t': 0.0, 'valor': 0.0, 'valor_agro': 0.0,
              'notas': 0, 'mensal': mensal}
-    if not reps or desde > ate:
+    if (reps is not None and not reps) or desde > ate:
         return vazio
     df = bi.ler_faturamento(desde, ate)
     if df.empty:
         return vazio
     nat = bi.naturezas_padrao(sorted(df.NATUREZA.unique()))
-    d = df[df.NATUREZA.isin(nat) & df.REP_COD.isin(reps)]
+    d = df[df.NATUREZA.isin(nat)]
+    if reps is not None:
+        d = d[d.REP_COD.isin(reps)]
     car = d[d.CARR]
     for mes, t in car.groupby(car.DATA.dt.month).TN.sum().items():
         mensal[int(mes) - 1]['toneladas'] = round(float(t), 1)
@@ -243,7 +255,7 @@ def _vendas_detalhe(repcods, ano: int, hoje: date, peds: list[dict]) -> dict:
 
 def vendas_por_produto(repcods, ano: int) -> list[dict]:
     """Toneladas, valor e preço médio por produto agro nos pedidos do vendedor no ano."""
-    chave = f'comercialAgro:vendas_prod:{_reps(repcods)}:{ano}'
+    chave = f'comercialAgro:vendas_prod:{_chave_reps(repcods)}:{ano}'
     v = cache.get(chave)
     if v is None:
         linhas = base._limpar(base._rows(f"""
@@ -252,7 +264,7 @@ def vendas_por_produto(repcods, ano: int) -> list[dict]:
             FROM PEDIDO P
             JOIN ITEMPEDIDO I ON I.IPEDPED = P.PEDNUM
             JOIN ESTOQUE E ON E.ESTQCOD = I.IPEDESTQ
-            WHERE P.PEDSIT = 0 AND E.ESTQGALM IN ({_AGRO}) AND P.PEDREP IN ({_reps(repcods)})
+            WHERE P.PEDSIT = 0 AND E.ESTQGALM IN ({_AGRO}) {_filtro_reps(repcods)}
               AND P.PEDDATA >= :desde AND P.PEDDATA < :ate
             GROUP BY E.ESTQCOD, E.ESTQNOME
             ORDER BY SUM({_TONS}) DESC
