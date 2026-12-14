@@ -179,7 +179,8 @@ def lista_dict(lista) -> dict:
     return {'id': lista.id, 'nome': lista.nome, 'filial': lista.filial, 'icone': lista.icone,
             'base_dias': lista.base_dias, 'atencao_dias': lista.atencao_dias, 'excesso_dias': lista.excesso_dias,
             'regras_secao': getattr(lista, 'regras_secao', None) or {}, 'ordem': lista.ordem,
-            'grupos_sga': getattr(lista, 'grupos_sga', None) or [], 'codigos_fora': getattr(lista, 'codigos_fora', None) or []}
+            'grupos_sga': getattr(lista, 'grupos_sga', None) or [], 'codigos_fora': getattr(lista, 'codigos_fora', None) or [],
+            'pessoal': bool(getattr(lista, 'dono_id', None))}
 
 
 def contar(itens: list[dict]) -> dict:
@@ -405,24 +406,34 @@ def montar(listas, df_por_filial: dict, mov_por_filial: dict, hoje: date) -> dic
     return {'meses': meses_rotulos(hoje), 'janelas': list(JANELAS), 'listas': out}
 
 
-def painel(hoje: date | None = None) -> dict:
+def listas_visiveis(usuario):
+    """As listas da empresa e as pessoais de quem pede (14/12/2026); as dos outros não aparecem."""
+    from django.db.models import Q
+
     from .models import ListaCritica
 
+    qs = ListaCritica.objects.filter(Q(dono__isnull=True) | Q(dono_id=getattr(usuario, 'id', None)))
+    # as da empresa primeiro, depois as pessoais
+    return qs.order_by('dono_id', 'ordem', 'id')
+
+
+def painel(hoje: date | None = None, usuario=None) -> dict:
     hoje = hoje or date.today()
+    visiveis = listas_visiveis(usuario)
     df_f, pai_f, mov_f = {}, {}, {}
     desde = (pd.Timestamp(hoje).to_period('M') - (MESES - 1)).to_timestamp().date()
     desde = min(desde, hoje - timedelta(days=max(BASES)))
-    for filial in sorted(set(ListaCritica.objects.values_list('filial', flat=True))):
+    for filial in sorted(set(visiveis.values_list('filial', flat=True))):
         df, erp, _ = ax._preparado(filial)
         df_f[filial] = df
         pai_f[filial] = ax.arvore(erp['grupos'])[2]
     # Itens novos dos grupos do SGA entram antes de montar (com o selo "Novo").
-    for lista in [l for l in ListaCritica.objects.all() if l.grupos_sga]:  # filtro de JSON vazio varia no MySQL
+    for lista in [l for l in visiveis if l.grupos_sga]:  # filtro de JSON vazio varia no MySQL
         try:
             sincronizar(lista, df_f.get(lista.filial), pai_f.get(lista.filial, {}))
         except Exception:
             logger.exception('itens críticos: sincronizar %s', lista)
-    listas = list(ListaCritica.objects.prefetch_related('itens__observacao_por', 'itens__incluido_por').all())
+    listas = list(listas_visiveis(usuario).prefetch_related('itens__observacao_por', 'itens__incluido_por'))
     for filial in df_f:
         codigos = sorted({it.codigo for l in listas if l.filial == filial for it in l.itens.all()})
         mov_f[filial] = ins.preparar_movimento(ins.ler_movimento(filial, codigos, desde))

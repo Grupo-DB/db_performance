@@ -13,6 +13,7 @@ from .views import (
     almoxarifado_insumos_setores, almoxarifado_insumos_setor, almoxarifado_insumos_usuarios,
     almoxarifado_criticos, almoxarifado_criticos_itens, almoxarifado_criticos_item, almoxarifado_criticos_listas, almoxarifado_criticos_lista,
     almoxarifado_criticos_embalagens, almoxarifado_criticos_grupos, almoxarifado_posicao,
+    almoxarifado_minhas_listas, almoxarifado_observacoes_compra,
     serve_catalogo_pdf_inline,
 )
 
@@ -54,6 +55,8 @@ urlpatterns = [
     path('erp/almoxarifado/criticos/itens/<int:pk>/', almoxarifado_criticos_item, name='erp-almoxarifado-criticos-item'),
     path('erp/almoxarifado/criticos/listas/', almoxarifado_criticos_listas, name='erp-almoxarifado-criticos-listas'),
     path('erp/almoxarifado/criticos/listas/<int:pk>/', almoxarifado_criticos_lista, name='erp-almoxarifado-criticos-lista'),
+    path('erp/almoxarifado/minhas-listas/', almoxarifado_minhas_listas, name='erp-almoxarifado-minhas-listas'),
+    path('erp/almoxarifado/compras/observacoes/', almoxarifado_observacoes_compra, name='erp-almoxarifado-observacoes-compra'),
     path('erp/almoxarifado/insumos/', almoxarifado_insumos, name='erp-almoxarifado-insumos'),
     path('erp/almoxarifado/insumos/serie/<int:codigo>/', almoxarifado_insumos_serie, name='erp-almoxarifado-insumos-serie'),
     path('erp/almoxarifado/insumos/monitorados/', almoxarifado_insumos_monitorados, name='erp-almoxarifado-insumos-monitorados'),

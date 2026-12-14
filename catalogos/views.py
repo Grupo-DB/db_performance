@@ -801,6 +801,18 @@ def _almox_pode_editar(user) -> bool:
     return user.is_superuser or user.groups.filter(name__in=GRUPOS_ALMOXARIFADO_EDITAR).exists()
 
 
+def _criticos_editar_lista(request, lista):
+    """
+    14/12/2026: lista pessoal — só o dono (com acesso a alguma tela do Suprimentos) mexe, e para os outros ela
+    "não existe" (404). Lista da empresa — os grupos de editar do almoxarifado, como antes.
+    """
+    if lista is not None and lista.dono_id:
+        if not request.user.is_authenticated or lista.dono_id != request.user.id:
+            return Response({'erro': 'Lista não encontrada.'}, status=status.HTTP_404_NOT_FOUND)
+        return _almox_acesso(request)
+    return _almox_acesso(request, editar=True)
+
+
 def _almox_fonte(request):
     """Fonte do mínimo: sga (padrão) | manager."""
     fonte = (request.GET.get('fonte') or 'sga').strip().lower()
@@ -1350,7 +1362,7 @@ def almoxarifado_criticos(request):
     if erro:
         return erro
     try:
-        dados = itens_criticos.painel()
+        dados = itens_criticos.painel(usuario=request.user)
     except Exception as exc:
         logger.exception('itens críticos')
         return Response({'erro': f'Falha na consulta ao SGA: {exc}'}, status=status.HTTP_502_BAD_GATEWAY)
@@ -1363,10 +1375,10 @@ def almoxarifado_criticos_itens(request):
     """Inclui um item do SGA numa lista: {lista, codigo, secao?}."""
     from .models import ItemCritico, ListaCritica
 
-    erro = _almox_acesso(request, editar=True)
+    lista = ListaCritica.objects.filter(pk=request.data.get('lista')).first()
+    erro = _criticos_editar_lista(request, lista)
     if erro:
         return erro
-    lista = ListaCritica.objects.filter(pk=request.data.get('lista')).first()
     try:
         codigo = int(request.data.get('codigo'))
     except (TypeError, ValueError):
@@ -1399,7 +1411,10 @@ def almoxarifado_criticos_item(request, pk):
     if not it:
         return Response({'erro': 'Item não encontrado.'}, status=status.HTTP_404_NOT_FOUND)
     estrutura = request.method == 'DELETE' or any(k in request.data for k in ('nao_comprar', 'secao', 'atencao_dias', 'excesso_dias', 'somar_fabrica'))
-    erro = _almox_acesso(request, editar=True) if estrutura else _almox_acesso(request, tela='criticos')
+    if it.lista.dono_id:
+        erro = _criticos_editar_lista(request, it.lista)
+    else:
+        erro = _almox_acesso(request, editar=True) if estrutura else _almox_acesso(request, tela='criticos')
     if erro:
         return erro
     if request.method == 'DELETE':
@@ -1495,13 +1510,15 @@ def _criticos_lista_campos(dados, lista):
 
 @api_view(['POST'])
 def almoxarifado_criticos_listas(request):
-    """Cria uma lista: {nome, filial, base_dias, atencao_dias, excesso_dias?}."""
+    """Cria uma lista: {nome, filial, base_dias, atencao_dias, excesso_dias?, pessoal?}. Pessoal: qualquer um do Suprimentos."""
     from .models import ListaCritica
 
-    erro = _almox_acesso(request, editar=True)
+    pessoal = request.data.get('pessoal') in (True, 'true', '1', 1)
+    erro = _almox_acesso(request) if pessoal else _almox_acesso(request, editar=True)
     if erro:
         return erro
-    lista = ListaCritica(ordem=(ListaCritica.objects.order_by('-ordem').values_list('ordem', flat=True).first() or 0) + 1)
+    lista = ListaCritica(ordem=(ListaCritica.objects.order_by('-ordem').values_list('ordem', flat=True).first() or 0) + 1,
+                         dono=request.user if pessoal else None)
     msg = _criticos_lista_campos({'nome': '', **request.data}, lista)
     if msg:
         return Response({'erro': msg}, status=status.HTTP_400_BAD_REQUEST)
@@ -1515,12 +1532,12 @@ def almoxarifado_criticos_lista(request, pk):
     from .models import ListaCritica
     from . import itens_criticos
 
-    erro = _almox_acesso(request, editar=True)
-    if erro:
-        return erro
     lista = ListaCritica.objects.filter(pk=pk).first()
     if not lista:
         return Response({'erro': 'Lista não encontrada.'}, status=status.HTTP_404_NOT_FOUND)
+    erro = _criticos_editar_lista(request, lista)
+    if erro:
+        return erro
     if request.method == 'DELETE':
         lista.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -1642,3 +1659,59 @@ def almoxarifado_criticos_embalagens(request):
     except Exception as exc:
         logger.exception('resumo das embalagens')
         return Response({'erro': f'Falha na consulta ao SGA: {exc}'}, status=status.HTTP_502_BAD_GATEWAY)
+
+
+@api_view(['GET'])
+def almoxarifado_minhas_listas(request):
+    """
+    14/12/2026: as listas pessoais de quem pede, só com os códigos (sem SGA) — o Almoxarifado usa para filtrar
+    e para marcar/desmarcar o item. Incluir/tirar usa os mesmos endereços dos Itens Críticos.
+    """
+    from .models import ListaCritica
+
+    erro = _almox_acesso(request)
+    if erro:
+        return erro
+    listas = ListaCritica.objects.filter(dono=request.user).prefetch_related('itens').order_by('ordem', 'id')
+    return Response([{'id': l.id, 'nome': l.nome, 'filial': l.filial,
+                      'itens': [{'id': it.id, 'codigo': it.codigo} for it in l.itens.all()]} for l in listas])
+
+
+@api_view(['GET', 'PUT'])
+def almoxarifado_observacoes_compra(request):
+    """
+    14/12/2026: observação compartilhada por compra (requisição × item), ao lado da previsão de entrega.
+    GET → {"<requisicao>:<codigo>": {texto, autor, em}} (últimos 400 dias). PUT {requisicao, codigo, texto}
+    grava; texto vazio apaga. Fica fora do cache do painel do almoxarifado: muda a toda hora.
+    """
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from .models import ObservacaoCompra
+
+    erro = _almox_acesso(request)
+    if erro:
+        return erro
+    if request.method == 'GET':
+        desde = timezone.now() - timedelta(days=400)
+        obs = ObservacaoCompra.objects.filter(atualizado_em__gte=desde).select_related('autor')
+        return Response({f'{o.requisicao}:{o.codigo}': _obs_compra_dict(o) for o in obs})
+    try:
+        requisicao, codigo = int(request.data.get('requisicao')), int(request.data.get('codigo'))
+    except (TypeError, ValueError):
+        return Response({'erro': 'Informe a requisição e o item.'}, status=status.HTTP_400_BAD_REQUEST)
+    if requisicao <= 0 or codigo <= 0:
+        return Response({'erro': 'Informe a requisição e o item.'}, status=status.HTTP_400_BAD_REQUEST)
+    texto = str(request.data.get('texto') or '').strip()[:300]
+    if not texto:
+        ObservacaoCompra.objects.filter(requisicao=requisicao, codigo=codigo).delete()
+        return Response({'chave': f'{requisicao}:{codigo}', 'obs': None})
+    o, _ = ObservacaoCompra.objects.update_or_create(requisicao=requisicao, codigo=codigo,
+                                                     defaults={'texto': texto, 'autor': request.user})
+    return Response({'chave': f'{requisicao}:{codigo}', 'obs': _obs_compra_dict(o)})
+
+
+def _obs_compra_dict(o) -> dict:
+    u = o.autor
+    return {'texto': o.texto, 'autor': (u.get_full_name() or u.username) if u else '', 'em': o.atualizado_em}

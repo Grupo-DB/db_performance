@@ -397,3 +397,69 @@ class SomarFabricaTests(TestCase):
         c.force_authenticate(comp)
         r = c.patch(f'/catalogos/erp/almoxarifado/criticos/itens/{self.it[1].pk}/', {'somar_fabrica': False}, format='json')
         self.assertEqual(r.status_code, 403)                       # como prazos e "não comprar": só quem edita a lista
+
+
+class ListasPessoaisTests(TestCase):
+    """14/12/2026: cada usuário com as próprias listas; observação compartilhada por compra."""
+
+    def setUp(self):
+        g = Group.objects.create(name='comprasComprador')
+        self.ana = User.objects.create_user('ana')
+        self.ana.groups.add(g)
+        self.bia = User.objects.create_user('bia')
+        self.bia.groups.add(g)
+        self.fora = User.objects.create_user('fora')
+        self.empresa = ListaCritica.objects.create(nome='Lub')
+
+    def cli(self, u):
+        c = APIClient()
+        c.force_authenticate(u)
+        return c
+
+    def test_cria_e_mexe_so_na_propria(self):
+        a = self.cli(self.ana)
+        r = a.post('/catalogos/erp/almoxarifado/criticos/listas/', {'nome': 'Meus filtros', 'pessoal': True}, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertTrue(r.data['pessoal'])
+        lista = ListaCritica.objects.get(pk=r.data['id'])
+        self.assertEqual(lista.dono, self.ana)
+        # comprador não cria lista da empresa
+        self.assertEqual(a.post('/catalogos/erp/almoxarifado/criticos/listas/', {'nome': 'X'}, format='json').status_code, 403)
+        # inclui, muda seção e tira item da própria lista (sem ser do grupo de editar)
+        r = a.post('/catalogos/erp/almoxarifado/criticos/itens/', {'lista': lista.pk, 'codigo': 500}, format='json')
+        self.assertEqual(r.status_code, 201)
+        url = f'/catalogos/erp/almoxarifado/criticos/itens/{r.data["id"]}/'
+        self.assertEqual(a.patch(url, {'secao': 'FILTROS'}, format='json').status_code, 200)
+        # a outra pessoa não vê nem mexe
+        b = self.cli(self.bia)
+        self.assertEqual(b.patch(url, {'observacao': 'x'}, format='json').status_code, 404)
+        self.assertEqual(b.delete(f'/catalogos/erp/almoxarifado/criticos/listas/{lista.pk}/').status_code, 404)
+        self.assertEqual(b.post('/catalogos/erp/almoxarifado/criticos/itens/', {'lista': lista.pk, 'codigo': 1}, format='json').status_code, 404)
+        self.assertEqual(b.get('/catalogos/erp/almoxarifado/minhas-listas/').data, [])
+        r = a.get('/catalogos/erp/almoxarifado/minhas-listas/')
+        self.assertEqual([(l['nome'], [i['codigo'] for i in l['itens']]) for l in r.data], [('Meus filtros', [500])])
+        self.assertEqual(a.delete(url).status_code, 204)
+        self.assertEqual(a.delete(f'/catalogos/erp/almoxarifado/criticos/listas/{lista.pk}/').status_code, 204)
+
+    def test_painel_mostra_empresa_e_as_proprias(self):
+        ListaCritica.objects.create(nome='Da Ana', dono=self.ana)
+        ListaCritica.objects.create(nome='Da Bia', dono=self.bia)
+        self.assertEqual([l.nome for l in ic.listas_visiveis(self.ana)], ['Lub', 'Da Ana'])
+        self.assertEqual([l.nome for l in ic.listas_visiveis(self.bia)], ['Lub', 'Da Bia'])
+        self.assertTrue(ic.lista_dict(ListaCritica.objects.get(nome='Da Ana'))['pessoal'])
+        with mock.patch.object(ic, 'painel', return_value={'listas': []}) as p:
+            self.cli(self.ana).get('/catalogos/erp/almoxarifado/criticos/')
+        self.assertEqual(p.call_args.kwargs['usuario'], self.ana)
+
+    def test_observacao_da_compra_compartilhada(self):
+        url = '/catalogos/erp/almoxarifado/compras/observacoes/'
+        self.assertEqual(self.cli(self.fora).get(url).status_code, 403)
+        r = self.cli(self.ana).put(url, {'requisicao': 77051, 'codigo': 318, 'texto': ' fornecedor prometeu 20/12 '}, format='json')
+        self.assertEqual((r.status_code, r.data['chave'], r.data['obs']['texto']), (200, '77051:318', 'fornecedor prometeu 20/12'))
+        r = self.cli(self.bia).get(url)
+        self.assertEqual(r.data['77051:318']['autor'], 'ana')
+        self.cli(self.bia).put(url, {'requisicao': 77051, 'codigo': 318, 'texto': 'chega dia 22'}, format='json')
+        self.assertEqual(self.cli(self.ana).get(url).data['77051:318']['autor'], 'bia')
+        self.cli(self.ana).put(url, {'requisicao': 77051, 'codigo': 318, 'texto': ''}, format='json')
+        self.assertEqual(self.cli(self.ana).get(url).data, {})
+        self.assertEqual(self.cli(self.ana).put(url, {'requisicao': 'x', 'codigo': 1, 'texto': 'a'}, format='json').status_code, 400)

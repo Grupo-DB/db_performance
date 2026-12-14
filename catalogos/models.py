@@ -689,6 +689,8 @@ class ListaCritica(models.Model):
     somar_fabrica = models.BooleanField(default=False)
     ordem = models.PositiveIntegerField(default=0)
     criado_em = models.DateTimeField(auto_now_add=True)
+    # 14/12/2026: lista pessoal (só o dono vê e edita); vazio = lista da empresa.
+    dono = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True, related_name='listas_criticas')
 
     class Meta:
         verbose_name = 'Lista de itens críticos'
@@ -729,3 +731,20 @@ class ItemCritico(models.Model):
 
     def __str__(self):
         return f'{self.lista} · {self.codigo}'
+
+
+class ObservacaoCompra(models.Model):
+    """
+    14/12/2026: observação da equipe sobre uma compra em andamento (requisição do SGA × item), ao lado da
+    previsão de entrega — ex.: "fornecedor prometeu para 20/12". Compartilhada: todos que veem a tela leem.
+    """
+    requisicao = models.IntegerField(help_text='Nº da requisição no SGA')
+    codigo = models.IntegerField(help_text='ESTQCOD do item')
+    texto = models.CharField(max_length=300)
+    autor = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    atualizado_em = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ('requisicao', 'codigo')
+        verbose_name = 'Observação de compra'
+        verbose_name_plural = 'Observações de compra'
