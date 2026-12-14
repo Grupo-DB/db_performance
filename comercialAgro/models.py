@@ -40,6 +40,7 @@ class VendedorAgro(models.Model):
 
     PAPEL_CHOICES = [
         ('VENDEDOR', 'Vendedor externo'),
+        ('INTERNO', 'Vendedor interno'),   # 14/12/2026: pedido do usuário; só rótulo, nenhuma regra muda por papel
         ('REPRESENTANTE', 'Representante'),
     ]
 
