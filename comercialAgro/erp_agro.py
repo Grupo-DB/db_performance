@@ -193,7 +193,9 @@ def carregado(repcods, ano: int, hoje: date | None = None) -> dict:
         **vazio,
         'toneladas': round(float(car.TN.sum()), 1),
         'agro_t': round(float(car[car.SEGMENTO == 'Agronegocio'].TN.sum()), 1),
-        'valor': round(float(d[d.FAT].VALOR.sum()), 2),   # "Vendas realizadas" do BI, mesmas notas
+        # "Vendas realizadas" do BI = valor de TODAS as notas (nas naturezas do BI); a flag FAT é o card
+        # "Faturamento", bem menor (corrigido 14/12/2026: o efetivado saía R$ 3,35 mi em vez de R$ 15,17 mi).
+        'valor': round(float(d.VALOR.sum()), 2),
         'notas': int(car.NFCOD.nunique()),
     }
 
