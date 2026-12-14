@@ -177,7 +177,7 @@ def carregado(repcods, ano: int, hoje: date | None = None) -> dict:
     desde, ate = date(ano, 1, 1), min(hoje, date(ano, 12, 31))
     reps = {int(r) for r in repcods or []}
     mensal = [{'mes': m, 'toneladas': 0.0} for m in range(1, 13)]
-    vazio = {'ano': ano, 'desde': desde, 'ate': ate, 'toneladas': 0.0, 'agro_t': 0.0, 'valor': 0.0,
+    vazio = {'ano': ano, 'desde': desde, 'ate': ate, 'toneladas': 0.0, 'agro_t': 0.0, 'valor': 0.0, 'valor_agro': 0.0,
              'notas': 0, 'mensal': mensal}
     if not reps or desde > ate:
         return vazio
@@ -196,6 +196,9 @@ def carregado(repcods, ano: int, hoje: date | None = None) -> dict:
         # "Vendas realizadas" do BI = valor de TODAS as notas (nas naturezas do BI); a flag FAT é o card
         # "Faturamento", bem menor (corrigido 14/12/2026: o efetivado saía R$ 3,35 mi em vez de R$ 15,17 mi).
         'valor': round(float(d.VALOR.sum()), 2),
+        # Linha do representante DENTRO do segmento Agronegócio na tabela "Vendas realizadas" do BI
+        # (Ildomar: R$ 14,92 mi × R$ 15,17 mi do card, que soma todos os segmentos). É o que a tela mostra.
+        'valor_agro': round(float(d[d.SEGMENTO == 'Agronegocio'].VALOR.sum()), 2),
         'notas': int(car.NFCOD.nunique()),
     }
 

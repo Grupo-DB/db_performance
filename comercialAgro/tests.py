@@ -428,7 +428,8 @@ class CarregadoTests(SimpleTestCase):
         self.assertEqual(r['toneladas'], 160.0)
         self.assertEqual(r['agro_t'], 150.0)
         self.assertEqual(r['notas'], 3)
-        self.assertEqual(r['valor'], 16200.0)   # todas as notas do rep nas naturezas do BI, como "Vendas realizadas"
+        self.assertEqual(r['valor'], 16200.0)
+        self.assertEqual(r['valor_agro'], 14200.0)   # só o segmento Agronegócio, como a linha da tabela do BI   # todas as notas do rep nas naturezas do BI, como "Vendas realizadas"
         self.assertEqual(r['mensal'][1]['toneladas'], 110.0)
         self.assertEqual(r['mensal'][2]['toneladas'], 50.0)
 
