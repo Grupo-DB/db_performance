@@ -17,6 +17,8 @@ class Galpao(models.Model):
     comprimento_m = models.DecimalField(max_digits=6, decimal_places=2)
     altura_cumeeira_m = models.DecimalField(max_digits=5, decimal_places=2)
     altura_beiral_m = models.DecimalField(max_digits=5, decimal_places=2)
+    COBERTURAS = [('ARCO', 'Arco'), ('DUAS_AGUAS', 'Duas águas (reta até a cumeeira)')]
+    cobertura = models.CharField(max_length=12, choices=COBERTURAS, default='ARCO')
     folga_teto_m = models.DecimalField(max_digits=4, decimal_places=2, default=1,
                                        help_text='Distância mínima entre o material e a cobertura')
     angulo_repouso = models.DecimalField(max_digits=4, decimal_places=1, default=45)
@@ -52,3 +54,16 @@ class Medicao(models.Model):
 
     class Meta:
         ordering = ['-data', '-id']
+
+
+class FotoMedicao(models.Model):
+    """Foto do galpão anexada à medição (a que a IA leu ou só para quem revisar conferir o desenho)."""
+    PONTOS = [('INICIO', 'Na ponta 0 m, olhando para o fundo'), ('FIM', 'Na ponta do fundo, olhando para a ponta 0 m')]
+
+    medicao = models.ForeignKey(Medicao, on_delete=models.CASCADE, related_name='fotos')
+    imagem = models.ImageField(upload_to='galpoes/%Y/%m/')
+    ponto = models.CharField(max_length=8, choices=PONTOS, default='INICIO')
+    criado_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['id']

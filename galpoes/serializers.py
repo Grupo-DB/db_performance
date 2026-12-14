@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import Galpao, Medicao
+from .models import FotoMedicao, Galpao, Medicao
 
 TIPOS = {'pilha', 'crista', 'camada', 'apagar'}
 
@@ -11,7 +11,7 @@ class GalpaoSerializer(serializers.ModelSerializer):
     class Meta:
         model = Galpao
         fields = ['id', 'nome', 'unidade', 'material', 'largura_m', 'comprimento_m', 'altura_cumeeira_m',
-                  'altura_beiral_m', 'folga_teto_m', 'angulo_repouso', 'densidade_kg_m3', 'contorno', 'ativo',
+                  'altura_beiral_m', 'cobertura', 'folga_teto_m', 'angulo_repouso', 'densidade_kg_m3', 'contorno', 'ativo',
                   'ultima_medicao']
 
     def get_ultima_medicao(self, g):
@@ -37,13 +37,20 @@ class GalpaoSerializer(serializers.ModelSerializer):
         return c
 
 
+class FotoMedicaoSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = FotoMedicao
+        fields = ['id', 'imagem', 'ponto', 'criado_em']
+
+
 class MedicaoSerializer(serializers.ModelSerializer):
     criado_por_nome = serializers.SerializerMethodField()
+    fotos = FotoMedicaoSerializer(many=True, read_only=True)
 
     class Meta:
         model = Medicao
         fields = ['id', 'galpao', 'data', 'metodo', 'desenho', 'parametros', 'volume_m3', 'toneladas', 'area_m2',
-                  'ocupacao_pct', 'observacao', 'criado_por', 'criado_por_nome', 'criado_em', 'atualizado_em']
+                  'ocupacao_pct', 'observacao', 'fotos', 'criado_por', 'criado_por_nome', 'criado_em', 'atualizado_em']
         read_only_fields = ['criado_por', 'criado_em', 'atualizado_em']
 
     def get_criado_por_nome(self, m):
