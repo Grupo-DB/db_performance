@@ -133,6 +133,7 @@ INSTALLED_APPS = [
     'aprendizes',
     'uniformes',
     'aniversariantes',
+    'galpoes',
     'combustivel',
     'conformidadeLegal',
     'vistorias',
