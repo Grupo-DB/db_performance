@@ -150,6 +150,8 @@ def vendas(repcods, ano: int, hoje: date | None = None, detalhe: bool = False) -
         'valor': round(valor, 2),
         'preco_medio_t': round(valor / toneladas, 2) if toneladas else None,
         'pedidos': len(peds),
+        # 14/12/2026: pedido efetivado = já carregou tudo (sem saldo); o resto ainda tem o que carregar.
+        'pedidos_efetivados': sum(1 for p in peds if p['saldo_t'] <= 0.01),
         'clientes_atendidos': len(atendidos),
         'carteira_ativa': len(nomes),
         'saldo_t': round(sum(p['saldo_t'] for p in saldo), 1),
