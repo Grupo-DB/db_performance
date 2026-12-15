@@ -99,3 +99,25 @@ class FiltroCidadeTests(TestCase):
         self.assertEqual(op['cidade'], ['Caçapava do Sul/RS'])
         self.assertEqual(op['filial'], [])   # coluna ausente não quebra
         self.assertTrue(mapa_min)
+
+
+class PainelPorCidadeTests(TestCase):
+    """Excel por cidade (15/12/2026): total por cidade + clientes de cada cidade + cidade principal do cliente."""
+
+    def test_cidades(self):
+        import pandas as pd
+        from datetime import date
+        from . import comercial as bi
+        base = {'FILIAL': 'F1', 'NOTA': 1, 'NFCOD': 1, 'TIPO_NF': 'S', 'NATUREZA': 'N', 'CLIENTE_COD': 1, 'CNPJ': '', 'CIDADE': '',
+                'UF_FAT': 'RS', 'PRODUTO': 'P', 'ESTOQUE': '', 'ESTOQUE_COD': 1, 'UNIDADE': 'TN', 'GRUPO': '', 'GRUPO_GESTAO': 'G',
+                'SEGMENTO': 'S', 'REGIAO': 'Rg', 'QTD': 1.0, 'TN': 1.0, 'FAT': True, 'CARR': True}
+        linhas = [{**base, 'DATA': pd.Timestamp('2026-11-03'), 'CLIENTE': 'A', 'REPRESENTANTE': 'R1', 'CIDADE_FAT': 'Bagé', 'VALOR': 100.0},
+                  {**base, 'DATA': pd.Timestamp('2026-12-03'), 'CLIENTE': 'B', 'REPRESENTANTE': 'R1', 'CIDADE_FAT': 'Bagé', 'VALOR': 50.0},
+                  {**base, 'DATA': pd.Timestamp('2026-12-04'), 'CLIENTE': 'A', 'REPRESENTANTE': 'R1', 'CIDADE_FAT': 'Lavras do Sul', 'VALOR': 10.0}]
+        df = pd.DataFrame(linhas)
+        df['MES'] = df.DATA.dt.strftime('%Y-%m')
+        m = bi.montar(df, df, date(2026, 11, 1), date(2026, 12, 31))
+        self.assertEqual([(c['cidade'], c['valor'], c['clientes']) for c in m['cidades']], [('Bagé/RS', 150.0, 2), ('Lavras do Sul/RS', 10.0, 1)])
+        self.assertEqual(m['cidades'][0]['meses'], {'2026-11': 100.0, '2026-12': 50.0})
+        self.assertEqual([(c['cidade'], c['cliente']) for c in m['cidades_clientes']], [('Bagé/RS', 'A'), ('Bagé/RS', 'B'), ('Lavras do Sul/RS', 'A')])
+        self.assertEqual({v['cliente']: v['cidade'] for v in m['vendas']}, {'A': 'Bagé/RS', 'B': 'Bagé/RS'})

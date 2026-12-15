@@ -219,6 +219,7 @@ def opcoes(df: pd.DataFrame, mapa: dict[str, str] = FILTROS, filtros: dict[str, 
 
 def montar(df: pd.DataFrame, todos: pd.DataFrame, desde: date, ate: date, filtros: dict[str, list[str]] | None = None) -> dict:
     """`df` já filtrado; `todos` = o período inteiro (opções dos filtros)."""
+    df = _com_cidade(df)
     tot = _soma(df.assign(_=1), ['_'])
     t = tot.iloc[0] if len(tot) else None
     notas = df[df.TIPO_NF == 'S'].NFCOD.nunique()
@@ -240,6 +241,24 @@ def montar(df: pd.DataFrame, todos: pd.DataFrame, desde: date, ate: date, filtro
     segmentos = [_linha(r, segmento=r.SEGMENTO) for r in _soma(df, ['SEGMENTO']).sort_values('FAT_V', ascending=False).itertuples()]
     grupos = [_linha(r, grupo=r.GRUPO_GESTAO or '(sem grupo)') for r in _soma(df, ['GRUPO_GESTAO']).sort_values('FAT_V', ascending=False).itertuples()]
 
+    # 15/12/2026: por cidade (de faturamento + UF), para o Excel: total de cada cidade com os meses e os clientes dela.
+    cidades, cidades_clientes = [], []
+    if 'CIDADE_UF' in df.columns and len(df):
+        dc = df.assign(CIDADE_UF=df.CIDADE_UF.replace('', '(sem cidade)'))
+        cm = dc.groupby(['CIDADE_UF', 'MES']).VALOR.sum()
+        ncli = dc.groupby('CIDADE_UF').CLIENTE.nunique()
+        for r in _soma(dc, ['CIDADE_UF']).sort_values('VALOR', ascending=False).itertuples():
+            meses = cm.loc[r.CIDADE_UF]
+            cidades.append(_linha(r, cidade=r.CIDADE_UF, clientes=int(ncli.get(r.CIDADE_UF, 0)),
+                                  meses={m: _r(v) for m, v in meses.items() if v}))
+        cc = _soma(dc, ['CIDADE_UF', 'CLIENTE', 'REPRESENTANTE'])
+        cidades_clientes = [_linha(r, cidade=r.CIDADE_UF, cliente=r.CLIENTE, representante=r.REPRESENTANTE)
+                            for r in cc.sort_values(['CIDADE_UF', 'VALOR'], ascending=[True, False]).itertuples()]
+        # Cidade principal de cada cliente (a de maior venda) na aba "Vendas por cliente".
+        principal = cc.sort_values('VALOR', ascending=False).drop_duplicates('CLIENTE').set_index('CLIENTE').CIDADE_UF
+        for v in vendas:
+            v['cidade'] = principal.get(v['cliente'], '')
+
     return {
         'desde': desde.isoformat(), 'ate': ate.isoformat(),
         'totais': {**(_linha(t) if t is not None else _linha(pd.Series({k: 0.0 for k in ('VALOR', 'TN', 'QTD', 'FAT_V', 'CARR_T', 'CARR_U')}))),
@@ -249,6 +268,8 @@ def montar(df: pd.DataFrame, todos: pd.DataFrame, desde: date, ate: date, filtro
         'produtos': produtos,
         'segmentos': segmentos,
         'grupos': grupos,
+        'cidades': cidades,
+        'cidades_clientes': cidades_clientes,
         'opcoes': opcoes(todos, FILTROS, filtros),
         # Seleção inicial dos filtros, como o BI abre (o front aplica na 1ª carga): sobre todas as naturezas.
         'padroes': {'natureza': naturezas_padrao(sorted(v for v in todos.NATUREZA.dropna().unique().tolist() if v))},
