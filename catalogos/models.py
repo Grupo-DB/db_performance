@@ -722,6 +722,8 @@ class ItemCritico(models.Model):
     novo_ate = models.DateTimeField(null=True, blank=True)
     # 10/12/2026 (Gustavo): a projeção DESTE item (cobertura, aviso, sugestão) conta GERAL + FÁBRICA. Padrão: só o almox.
     somar_fabrica = models.BooleanField(default=False)
+    # 15/12/2026: acompanha (situação, somas, sugestão) mas não gera aviso (fica "silenciado").
+    sem_aviso = models.BooleanField(default=False)
 
     class Meta:
         verbose_name = 'Item crítico'

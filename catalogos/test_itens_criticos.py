@@ -78,6 +78,18 @@ class MontarTests(TestCase):
         r = d['listas'][0]['resumo']
         self.assertEqual((r['atencao'], r['sem_estoque'], r['excesso'], r['alerta_sem_compra']), (1, 1, 1, 1))
 
+    def test_sem_aviso_acompanha_mas_nao_avisa(self):
+        # 15/12/2026: "marcar para um item não gerar avisos" — situação real guardada, sugestão e somas seguem.
+        ItemCritico.objects.filter(lista=self.lista, codigo__in=(1, 4)).update(sem_aviso=True)
+        m = mov((1, '2026-12-01', 60), (4, '2026-12-01', 30), (7, '2026-12-01', 30))
+        d = ic.montar([self.lista], {0: self.df}, {0: m}, HOJE)
+        itens = {i['codigo']: i for i in d['listas'][0]['itens']}
+        self.assertEqual((itens[1]['situacao'], itens[1]['situacao_real']), ('silenciado', 'atencao'))
+        self.assertEqual(itens[1]['sugestao'], 30)
+        self.assertEqual((itens[4]['situacao'], itens[4]['situacao_real']), ('silenciado', 'sem_estoque'))
+        r = d['listas'][0]['resumo']
+        self.assertEqual((r['atencao'], r['sem_estoque'], r['silenciado'], r['alerta_sem_compra']), (0, 0, 2, 0))
+
 
 class MigrationSemeiaTests(TestCase):
     def test_semeia_as_quatro_listas(self):

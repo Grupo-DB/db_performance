@@ -1330,7 +1330,8 @@ def almoxarifado_insumos_usuarios(request):
 def _criticos_item_dict(it):
     return {'id': it.id, 'lista': it.lista_id, 'codigo': it.codigo, 'secao': it.secao, 'nao_comprar': it.nao_comprar,
             'observacao': it.observacao, 'observacao_em': it.observacao_em.isoformat() if it.observacao_em else None,
-            'atencao_dias': it.atencao_dias, 'excesso_dias': it.excesso_dias, 'somar_fabrica': it.somar_fabrica}
+            'atencao_dias': it.atencao_dias, 'excesso_dias': it.excesso_dias, 'somar_fabrica': it.somar_fabrica,
+            'sem_aviso': it.sem_aviso}
 
 
 def _criticos_prazo(v, campo: str, minimo: int):
@@ -1410,7 +1411,7 @@ def almoxarifado_criticos_item(request, pk):
     it = ItemCritico.objects.filter(pk=pk).first()
     if not it:
         return Response({'erro': 'Item não encontrado.'}, status=status.HTTP_404_NOT_FOUND)
-    estrutura = request.method == 'DELETE' or any(k in request.data for k in ('nao_comprar', 'secao', 'atencao_dias', 'excesso_dias', 'somar_fabrica'))
+    estrutura = request.method == 'DELETE' or any(k in request.data for k in ('nao_comprar', 'sem_aviso', 'secao', 'atencao_dias', 'excesso_dias', 'somar_fabrica'))
     if it.lista.dono_id:
         erro = _criticos_editar_lista(request, it.lista)
     else:
@@ -1433,6 +1434,8 @@ def almoxarifado_criticos_item(request, pk):
             it.observacao_em = timezone.now()
     if 'nao_comprar' in request.data:
         it.nao_comprar = bool(request.data.get('nao_comprar'))
+    if 'sem_aviso' in request.data:
+        it.sem_aviso = request.data.get('sem_aviso') in (True, 'true', '1', 1)
     if 'somar_fabrica' in request.data:
         it.somar_fabrica = request.data.get('somar_fabrica') in (True, 'true', '1', 1)
     if 'secao' in request.data:

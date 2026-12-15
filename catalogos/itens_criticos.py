@@ -16,6 +16,8 @@ Por item, do SGA na hora (mesmas fontes do Almoxarifado e dos Insumos):
 
 Situação (a coluna "AVISO" das planilhas):
 - sob_demanda: marcado "não comprar" — fica na lista, sem aviso;
+- silenciado (15/12/2026): marcado "não gerar avisos" — acompanha e soma normalmente, mas não avisa
+  (`situacao_real` diz o que seria);
 - sem_estoque: estoque zero com consumo;
 - atencao: cobertura abaixo de `atencao_dias` (planilha: "estoque < média do mês"/"< consumo de 30 dias");
 - excesso: cobertura acima de `excesso_dias` (só embalagens: "> consumo de 90 dias");
@@ -39,7 +41,7 @@ logger = logging.getLogger(__name__)
 JANELAS = (15, 30, 60, 90)
 BASES = (30, 60, 90, 180, 365)
 MESES = 12
-SITUACOES = ('sem_estoque', 'atencao', 'ok', 'excesso', 'sem_consumo', 'sob_demanda')
+SITUACOES = ('sem_estoque', 'atencao', 'ok', 'excesso', 'sem_consumo', 'sob_demanda', 'silenciado')
 DIAS_NOVO = 30   # selo "Novo" no item que entrou na lista (à mão ou pelo grupo do SGA)
 
 
@@ -125,9 +127,11 @@ def montar_item(it, r, cons: dict | None, lista) -> dict:
     cobertura = round(estoque / cons_dia, 1) if cons_dia > 0 else None
     compra = ax.resumo_compra(getattr(r, 'COMPRAS', None) if r is not None else None)
     rg = regra(it, lista)
-    sit = situacao(estoque, cons_dia, cobertura, rg['atencao_dias'], rg['excesso_dias'], it.nao_comprar)
+    real = situacao(estoque, cons_dia, cobertura, rg['atencao_dias'], rg['excesso_dias'], it.nao_comprar)
+    sem_aviso = bool(getattr(it, 'sem_aviso', False))
+    sit = 'silenciado' if sem_aviso and real != 'sob_demanda' else real
     alvo = cons_dia * rg['atencao_dias']
-    sugestao = max(0.0, alvo - estoque - compra['em_compra']) if sit in ('sem_estoque', 'atencao') else 0.0
+    sugestao = max(0.0, alvo - estoque - compra['em_compra']) if real in ('sem_estoque', 'atencao') else 0.0
     custo = (_n(r.VALOR) / saldo if saldo > 0 else _n(getattr(r, 'CUSTO', 0.0))) if r is not None else 0.0
     return {
         'id': it.id,
@@ -139,6 +143,8 @@ def montar_item(it, r, cons: dict | None, lista) -> dict:
         'localizacao': ax._texto_loc(getattr(r, 'LOCAL', '')) if r is not None else '',
         'secao': it.secao,
         'nao_comprar': it.nao_comprar,
+        'sem_aviso': sem_aviso,
+        'situacao_real': real,
         'observacao': it.observacao,
         'observacao_por': ins.nome_usuario(it.observacao_por) if it.observacao_por_id else '',
         'observacao_em': it.observacao_em.isoformat() if it.observacao_em else None,
