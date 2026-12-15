@@ -49,7 +49,7 @@ def conferir_pedido(c: Cotacao) -> str | None:
         if d:
             prazo = max(0, (c.data_pagamento - d).days)
         tol = regras.TOLERANCIA_DATA_DIAS
-    aprovado = {'cliente': c.produtor.cliente_sga, 'produto': c.produto_cod, 'volume_t': float(c.volume_t),
+    aprovado = {'cliente': c.produtor.cliente_sga, 'produto': c.produto_cod, 'volume_t': float(c.volume_nota),   # com bonificação, a nota leva o volume a mais
                 'preco': float(c.preco_final), 'prazo': prazo, 'prazo_tol': tol}
     dif = regras.conferir(aprovado, lancado)
     aprovado.pop('prazo_tol')

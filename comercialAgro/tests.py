@@ -175,6 +175,27 @@ class FluxoTests(TestCase):
         self.assertFalse(r.data['divergente'])
         self.assertIsNotNone(r.data['corrigido_em'])
 
+    def test_bonificacao_e_calagem(self, *_):
+        """15/12/2026: preço 90 com 5 de bonificação = efetivo 85; nota com mais volume; calagem gravada."""
+        v = self.cli(self.vend_user)
+        p = Produtor.objects.create(nome='Ernesto')
+        base = {'produtor': p.id, 'produto_cod': 1, 'volume_t': '85', 'retirada': '2027-05-15', 'preco': '92', 'prazo_dias': 0}
+        self.assertEqual(v.post('/comercialAgro/cotacoes/', {**base, 'bonificacao': '92'}, format='json').status_code, 400)
+        self.assertEqual(v.post('/comercialAgro/cotacoes/', {**base, 'bonificacao': '-1'}, format='json').status_code, 400)
+        calc = {'metodo': 'camg', 'nc': 6.81, 'texto': 'Calagem Ca/Mg: 6,81 t/ha'}
+        r = v.post('/comercialAgro/cotacoes/', {**base, 'bonificacao': '5', 'calagem': calc}, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        # 92 é o padrão; com 5 de bonificação o efetivo é 87 → vai para o gestor.
+        self.assertEqual((r.data['status'], r.data['preco_liquido'], r.data['volume_bonificado'], r.data['volume_nota']),
+                         ('AGUARDANDO', '87.00', '4.89', '89.89'))
+        self.assertEqual(r.data['calagem'], calc)
+        r = v.post('/comercialAgro/cotacoes/', base, format='json')
+        self.assertEqual((r.data['bonificacao'], r.data['volume_bonificado'], r.data['preco_liquido']), ('0.00', '0.00', '92.00'))
+        r = v.post('/comercialAgro/contatos/', {
+            'produtor': p.id, 'tipo': 'VISITA', 'data_hora': '2026-11-19T14:32:00-03:00', 'resultado': 'INTERESSADO',
+            'proximo_passo': 'Ligar', 'proximo_data': '2026-12-09', 'calagem': calc}, format='json')
+        self.assertEqual((r.status_code, r.data.get('calagem')), (201, calc))
+
     def test_data_de_pagamento_confirmacao_e_vinculo_automatico(self, *_):
         from datetime import timedelta
         from django.utils import timezone

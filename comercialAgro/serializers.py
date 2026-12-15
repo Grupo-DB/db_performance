@@ -70,6 +70,18 @@ class ProdutorSerializer(serializers.ModelSerializer):
         return v
 
 
+def _calagem_valida(v):
+    """Cálculo de calagem do popup (15/12/2026): objeto JSON pequeno; vazio = sem cálculo."""
+    import json
+    if v in (None, ''):
+        return {}
+    if not isinstance(v, dict):
+        raise serializers.ValidationError('Cálculo de calagem inválido.')
+    if len(json.dumps(v)) > 8000:
+        raise serializers.ValidationError('Cálculo de calagem grande demais.')
+    return v
+
+
 class ContatoSerializer(serializers.ModelSerializer):
     produtor_nome = serializers.CharField(source='produtor.nome', read_only=True)
     vendedor_nome = serializers.SerializerMethodField()
@@ -79,12 +91,15 @@ class ContatoSerializer(serializers.ModelSerializer):
     class Meta:
         model = Contato
         fields = ['id', 'produtor', 'produtor_nome', 'vendedor', 'vendedor_nome', 'tipo', 'tipo_rotulo', 'data_hora',
-                  'latitude', 'longitude', 'resultado', 'resultado_rotulo', 'observacao',
+                  'latitude', 'longitude', 'resultado', 'resultado_rotulo', 'observacao', 'calagem',
                   'proximo_passo', 'proximo_data', 'proximo_feito_em', 'criado_em']
         read_only_fields = ['vendedor', 'proximo_feito_em', 'criado_em']
 
     def get_vendedor_nome(self, o):
         return o.vendedor.nome if o.vendedor else ''
+
+    def validate_calagem(self, v):
+        return _calagem_valida(v)
 
     def validate_proximo_passo(self, v):
         if not (v or '').strip():
@@ -108,6 +123,9 @@ class CotacaoSerializer(serializers.ModelSerializer):
     desconto = serializers.SerializerMethodField()
     desconto_efetivo = serializers.SerializerMethodField()
     preco_final = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
+    preco_liquido = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
+    volume_bonificado = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
+    volume_nota = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
     prazo_final = serializers.IntegerField(read_only=True)
 
     class Meta:
@@ -117,6 +135,7 @@ class CotacaoSerializer(serializers.ModelSerializer):
             'vendedor', 'vendedor_nome', 'carteira', 'status', 'status_rotulo',
             'produto_cod', 'produto_nome', 'unidade', 'filial', 'volume_t', 'retirada',
             'preco', 'preco_padrao', 'prazo_dias', 'data_pagamento', 'justificativa', 'pendencia_credito',
+            'bonificacao', 'preco_liquido', 'volume_bonificado', 'volume_nota', 'calagem',
             'a_vista', 'desconto', 'desconto_efetivo', 'preco_final', 'prazo_final',
             'decidido_por_nome', 'decidido_em', 'aprovada_direto', 'aprovada_em',
             'contra_preco', 'contra_prazo', 'contra_condicao', 'contra_condicao_rotulo', 'recado', 'respondida_em',
@@ -126,7 +145,8 @@ class CotacaoSerializer(serializers.ModelSerializer):
             'criado_em', 'atualizado_em',
         ]
         read_only_fields = [f for f in fields if f not in (
-            'produtor', 'contato', 'produto_cod', 'filial', 'volume_t', 'retirada', 'preco', 'prazo_dias', 'data_pagamento', 'justificativa')]
+            'produtor', 'contato', 'produto_cod', 'filial', 'volume_t', 'retirada', 'preco', 'prazo_dias', 'data_pagamento', 'justificativa',
+            'bonificacao', 'calagem')]
 
     def get_vendedor_nome(self, o):
         return o.vendedor.nome if o.vendedor else _nome(o.autor)
@@ -144,13 +164,13 @@ class CotacaoSerializer(serializers.ModelSerializer):
         return _nome(o.confirmada_por)
 
     def get_a_vista(self, o):
-        return regras.a_vista(o.preco_final, o.prazo_final)
+        return regras.a_vista(o.preco_liquido, o.prazo_final)
 
     def get_desconto(self, o):
-        return regras.desconto_pct(o.preco_final, o.preco_padrao)
+        return regras.desconto_pct(o.preco_liquido, o.preco_padrao)
 
     def get_desconto_efetivo(self, o):
-        return regras.desconto_efetivo(o.preco_final, o.prazo_final, o.preco_padrao)
+        return regras.desconto_efetivo(o.preco_liquido, o.prazo_final, o.preco_padrao)
 
     def validate(self, attrs):
         # 10/12/2026: ou um dos prazos fixos, ou uma data de pagamento (o prazo vira os dias até ela).
@@ -164,7 +184,20 @@ class CotacaoSerializer(serializers.ModelSerializer):
             attrs['prazo_dias'] = regras.prazo_ate(data, hoje)
         elif 'prazo_dias' in attrs and attrs['prazo_dias'] not in regras.PRAZOS:
             raise serializers.ValidationError({'prazo_dias': 'Prazo deve ser à vista, 30, 60 ou 90 dias, ou uma data de pagamento.'})
+        b, preco = attrs.get('bonificacao'), attrs.get('preco')
+        if b is not None and preco is not None and b >= preco:
+            raise serializers.ValidationError({'bonificacao': 'A bonificação tem que ser menor que o preço.'})
         return attrs
+
+    def validate_bonificacao(self, v):
+        if v is None:
+            return 0
+        if v < 0:
+            raise serializers.ValidationError('Bonificação não pode ser negativa.')
+        return v
+
+    def validate_calagem(self, v):
+        return _calagem_valida(v)
 
     def validate_volume_t(self, v):
         if v <= 0:

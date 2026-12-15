@@ -172,6 +172,8 @@ class Contato(models.Model):
     proximo_passo = models.CharField(max_length=200)
     proximo_data = models.DateField(db_index=True)
     proximo_feito_em = models.DateTimeField(null=True, blank=True)
+    # 15/12/2026: cálculo de calagem feito no popup durante o contato (formulário + resultado).
+    calagem = models.JSONField(default=dict, blank=True)
     criado_em = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -214,6 +216,10 @@ class Cotacao(models.Model):
     # os dias de hoje até ela (é o que entra no equivalente à vista e na conferência).
     data_pagamento = models.DateField(null=True, blank=True)
     justificativa = models.TextField(blank=True, default='')
+    # 15/12/2026: bonificação em R$/t. A nota sai no preço cheio com mais quantidade: o cliente paga
+    # volume × preço e leva volume × preço ÷ (preço − bonificação), como se o preço fosse preço − bonificação.
+    bonificacao = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    calagem = models.JSONField(default=dict, blank=True)
     pendencia_credito = models.CharField(max_length=200, blank=True, default='')
 
     # Decisão do gestor (aprovação, recusa ou contraproposta)
@@ -254,6 +260,24 @@ class Cotacao(models.Model):
     def preco_final(self) -> Decimal:
         """Preço que vale: o da contraproposta aceita ou o pedido."""
         return self.contra_preco if self.contra_preco is not None and self.respondida_em else self.preco
+
+    @property
+    def preco_liquido(self) -> Decimal:
+        """Preço efetivo por tonelada entregue: o final menos a bonificação (é o que vale na aprovação e na margem)."""
+        return self.preco_final - (self.bonificacao or 0)
+
+    @property
+    def volume_bonificado(self) -> Decimal:
+        """Toneladas a mais na nota por causa da bonificação."""
+        b = self.bonificacao or 0
+        liq = self.preco_liquido
+        if not b or liq <= 0:
+            return Decimal('0')
+        return (self.volume_t * b / liq).quantize(Decimal('0.01'))
+
+    @property
+    def volume_nota(self) -> Decimal:
+        return self.volume_t + self.volume_bonificado
 
     @property
     def prazo_final(self) -> int:

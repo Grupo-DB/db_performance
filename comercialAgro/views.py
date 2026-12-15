@@ -438,7 +438,7 @@ class CotacaoViewSet(viewsets.ModelViewSet):
         # Margem sobre o custo médio em cada cartão (gestor e vendedores; o interno não vê custo).
         if ve_custo(request.user):
             for item in resp.data:
-                item.update(_custo_cotacao(item['produto_cod'], item['filial'], item['preco_final'], item['prazo_final']))
+                item.update(_custo_cotacao(item['produto_cod'], item['filial'], item['preco_liquido'], item['prazo_final']))
         return resp
 
     def create(self, request, *args, **kwargs):
@@ -467,7 +467,9 @@ class CotacaoViewSet(viewsets.ModelViewSet):
         else:
             pendencia = 'Prospect sem cadastro no SGA: o pedido só sai após análise de crédito.'
         agora = timezone.now()
-        direto = not regras.precisa_aprovacao(ser.validated_data['preco'], ser.validated_data['prazo_dias'], padrao)
+        # 15/12/2026: a bonificação baixa o preço efetivo (preço − bonificação): é ele que passa pela regra.
+        liquido = ser.validated_data['preco'] - (ser.validated_data.get('bonificacao') or 0)
+        direto = not regras.precisa_aprovacao(liquido, ser.validated_data['prazo_dias'], padrao)
         c = ser.save(vendedor=vendedor_de(request.user), autor=request.user, produto_nome=itens[prod]['descricao'],
                      unidade=itens[prod]['unidade'], preco_padrao=padrao, pendencia_credito=pendencia,
                      retirada=regras.primeiro_do_mes(ser.validated_data['retirada']),
@@ -495,7 +497,7 @@ class CotacaoViewSet(viewsets.ModelViewSet):
             logger.warning('Comercial Agro: cotação sem contexto do SGA: %s', exc)
         dados['taxa_mensal'] = regras.TAXA_MENSAL
         if ve_custo(request.user):
-            dados.update(_custo_cotacao(c.produto_cod, c.filial, c.preco_final, c.prazo_final))
+            dados.update(_custo_cotacao(c.produto_cod, c.filial, c.preco_liquido, c.prazo_final))
         return Response(dados)
 
     @action(detail=True, methods=['post'], permission_classes=[EhGestor])
@@ -747,7 +749,7 @@ class PainelView(APIView):
         lancadas = cot_mes.filter(status='LANCADA').count()
         descontos, avista, pesos = 0.0, 0.0, 0.0
         for c in aprovadas:
-            d, de = regras.desconto_pct(c.preco_final, c.preco_padrao), regras.desconto_efetivo(c.preco_final, c.prazo_final, c.preco_padrao)
+            d, de = regras.desconto_pct(c.preco_liquido, c.preco_padrao), regras.desconto_efetivo(c.preco_liquido, c.prazo_final, c.preco_padrao)
             if d is None:
                 continue
             w = float(c.volume_t)
