@@ -1,3 +1,4 @@
+from datetime import date
 from django.contrib.auth.models import User
 from django.utils import timezone
 from rest_framework import serializers
@@ -134,7 +135,7 @@ class CotacaoSerializer(serializers.ModelSerializer):
             'id', 'produtor', 'produtor_nome', 'produtor_tipo', 'produtor_cadastro', 'cliente_sga', 'contato',
             'vendedor', 'vendedor_nome', 'carteira', 'status', 'status_rotulo',
             'produto_cod', 'produto_nome', 'unidade', 'filial', 'volume_t', 'retirada',
-            'preco', 'preco_padrao', 'prazo_dias', 'data_pagamento', 'justificativa', 'pendencia_credito',
+            'preco', 'preco_padrao', 'prazo_dias', 'data_pagamento', 'parcelas', 'justificativa', 'pendencia_credito',
             'bonificacao', 'preco_liquido', 'volume_bonificado', 'volume_nota', 'calagem',
             'a_vista', 'desconto', 'desconto_efetivo', 'preco_final', 'prazo_final',
             'decidido_por_nome', 'decidido_em', 'aprovada_direto', 'aprovada_em',
@@ -145,7 +146,7 @@ class CotacaoSerializer(serializers.ModelSerializer):
             'criado_em', 'atualizado_em',
         ]
         read_only_fields = [f for f in fields if f not in (
-            'produtor', 'contato', 'produto_cod', 'filial', 'volume_t', 'retirada', 'preco', 'prazo_dias', 'data_pagamento', 'justificativa',
+            'produtor', 'contato', 'produto_cod', 'filial', 'volume_t', 'retirada', 'preco', 'prazo_dias', 'data_pagamento', 'parcelas', 'justificativa',
             'bonificacao', 'calagem')]
 
     def get_vendedor_nome(self, o):
@@ -175,7 +176,24 @@ class CotacaoSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         # 10/12/2026: ou um dos prazos fixos, ou uma data de pagamento (o prazo vira os dias até ela).
         data = attrs.get('data_pagamento')
-        if data:
+        parcelas = attrs.get('parcelas') or []
+        if parcelas:
+            # 15/12/2026: parcelas iguais, cada uma num dia; o prazo vira o médio.
+            hoje = timezone.localdate()
+            try:
+                datas = sorted({date.fromisoformat(str(p)[:10]) for p in parcelas})
+            except (TypeError, ValueError):
+                raise serializers.ValidationError({'parcelas': 'Data de parcela inválida.'})
+            if len(datas) != len(parcelas) or not 2 <= len(datas) <= regras.MAX_PARCELAS:
+                raise serializers.ValidationError({'parcelas': f'De 2 a {regras.MAX_PARCELAS} parcelas, cada uma num dia diferente.'})
+            if datas[0] < hoje:
+                raise serializers.ValidationError({'parcelas': 'Uma parcela está numa data que já passou.'})
+            if (datas[-1] - hoje).days > regras.PRAZO_MAX_DIAS:
+                raise serializers.ValidationError({'parcelas': f'Última parcela até {regras.PRAZO_MAX_DIAS} dias.'})
+            attrs['parcelas'] = [d.isoformat() for d in datas]
+            attrs['data_pagamento'] = None
+            attrs['prazo_dias'] = regras.prazo_medio(datas, hoje)
+        elif data:
             hoje = timezone.localdate()
             if data < hoje:
                 raise serializers.ValidationError({'data_pagamento': 'A data de pagamento já passou.'})

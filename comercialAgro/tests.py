@@ -196,6 +196,31 @@ class FluxoTests(TestCase):
             'proximo_passo': 'Ligar', 'proximo_data': '2026-12-09', 'calagem': calc}, format='json')
         self.assertEqual((r.status_code, r.data.get('calagem')), (201, calc))
 
+    def test_parcelas(self, *_):
+        """15/12/2026: parcelas com o dia de cada uma; prazo médio no à vista; conferência pelo último vencimento."""
+        from datetime import timedelta
+        from django.utils import timezone
+        v = self.cli(self.vend_user)
+        p = Produtor.objects.create(nome='Ernesto', cliente_sga=48213)
+        hoje = timezone.localdate()
+        d1, d2, d3 = (hoje + timedelta(days=n) for n in (30, 60, 91))
+        base = {'produtor': p.id, 'produto_cod': 1, 'volume_t': '100', 'retirada': '2027-05-15', 'preco': '92', 'prazo_dias': 0}
+        self.assertEqual(v.post('/comercialAgro/cotacoes/', {**base, 'parcelas': [str(d1)]}, format='json').status_code, 400)
+        self.assertEqual(v.post('/comercialAgro/cotacoes/', {**base, 'parcelas': [str(d1), str(d1)]}, format='json').status_code, 400)
+        self.assertEqual(v.post('/comercialAgro/cotacoes/', {**base, 'parcelas': [str(hoje - timedelta(days=1)), str(d1)]}, format='json').status_code, 400)
+        r = v.post('/comercialAgro/cotacoes/', {**base, 'parcelas': [str(d3), str(d1), str(d2)], 'data_pagamento': str(d1)}, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual((r.data['parcelas'], r.data['prazo_dias'], r.data['data_pagamento']), ([str(d1), str(d2), str(d3)], 60, None))
+        from .models import Cotacao
+        from . import vinculo
+        c = Cotacao.objects.get(pk=r.data['id'])
+        c.pedido_sga = 1
+        ped = {'numero': 1, 'cliente': 48213, 'prazo': 91, 'prazo_texto': '30/60/91', 'situacao': 0, 'data': hoje,
+               'itens': [{'produto': 1, 'descricao': 'x', 'toneladas': 100.0, 'preco': 92.0}]}
+        with mock.patch('comercialAgro.erp_agro.pedido', return_value=ped):
+            self.assertIsNone(vinculo.conferir_pedido(c))
+        self.assertFalse(c.divergente, c.conferencia)
+
     def test_data_de_pagamento_confirmacao_e_vinculo_automatico(self, *_):
         from datetime import timedelta
         from django.utils import timezone

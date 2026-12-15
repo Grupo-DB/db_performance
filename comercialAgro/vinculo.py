@@ -43,11 +43,12 @@ def conferir_pedido(c: Cotacao) -> str | None:
     }
     prazo, tol = c.prazo_final, 0
     data_ped = ped.get('data')
-    if c.data_pagamento and not (c.contra_prazo is not None and c.respondida_em):
+    ultimo = _data(c.parcelas[-1]) if c.parcelas else c.data_pagamento   # parcelas: o SGA guarda o último vencimento
+    if ultimo and not (c.contra_prazo is not None and c.respondida_em and c.contra_prazo != c.prazo_dias):
         # Data combinada: no SGA o prazo conta da data do pedido.
         d = _data(data_ped)
         if d:
-            prazo = max(0, (c.data_pagamento - d).days)
+            prazo = max(0, (ultimo - d).days)
         tol = regras.TOLERANCIA_DATA_DIAS
     aprovado = {'cliente': c.produtor.cliente_sga, 'produto': c.produto_cod, 'volume_t': float(c.volume_nota),   # com bonificação, a nota leva o volume a mais
                 'preco': float(c.preco_final), 'prazo': prazo, 'prazo_tol': tol}

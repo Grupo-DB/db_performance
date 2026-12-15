@@ -83,6 +83,14 @@ def precisa_aprovacao(preco, prazo_dias: int, padrao) -> bool:
     return a_vista(preco, prazo_dias) < float(padrao) - 0.005
 
 
+MAX_PARCELAS = 12
+
+
+def prazo_medio(parcelas: list[date], hoje: date) -> int:
+    """Parcelas iguais: prazo médio em dias (arredondado), para o equivalente à vista."""
+    return round(sum(max(0, (d - hoje).days) for d in parcelas) / len(parcelas)) if parcelas else 0
+
+
 def prazo_ate(data_pagamento: date, hoje: date) -> int:
     """Dias de hoje até a data combinada (0 = hoje, à vista)."""
     return max(0, (data_pagamento - hoje).days)

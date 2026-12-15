@@ -215,6 +215,9 @@ class Cotacao(models.Model):
     # 10/12/2026: data combinada com o cliente em vez de 30/60/90. O prazo_dias passa a ser
     # os dias de hoje até ela (é o que entra no equivalente à vista e na conferência).
     data_pagamento = models.DateField(null=True, blank=True)
+    # 15/12/2026: pagamento em parcelas iguais, cada uma num dia (ISO, em ordem). O prazo_dias vira o
+    # prazo médio (é o que entra no equivalente à vista); a conferência usa o último vencimento.
+    parcelas = models.JSONField(default=list, blank=True)
     justificativa = models.TextField(blank=True, default='')
     # 15/12/2026: bonificação em R$/t. A nota sai no preço cheio com mais quantidade: o cliente paga
     # volume × preço e leva volume × preço ÷ (preço − bonificação), como se o preço fosse preço − bonificação.

@@ -522,7 +522,7 @@ class CotacaoViewSet(viewsets.ModelViewSet):
             except (TypeError, ValueError):
                 return Response({'detail': 'Informe preço e prazo da contraproposta.'}, status=400)
             # Prazo fixo, ou manter a data de pagamento que o vendedor pediu.
-            if (c.contra_prazo not in regras.PRAZOS and not (c.data_pagamento and c.contra_prazo == c.prazo_dias)) \
+            if (c.contra_prazo not in regras.PRAZOS and not ((c.data_pagamento or c.parcelas) and c.contra_prazo == c.prazo_dias)) \
                     or c.contra_preco <= 0:
                 return Response({'detail': 'Preço ou prazo inválido.'}, status=400)
             cond = request.data.get('condicao') or ''
