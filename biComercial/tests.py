@@ -79,3 +79,23 @@ class OpcoesCascataTests(TestCase):
         op = opcoes(df, FILTROS, {'segmento': ['Agronegocio'], 'produto': ['A']})
         self.assertEqual(op['produto'], ['A', 'C'])
         self.assertEqual(op['grupo'], [])
+
+
+class FiltroCidadeTests(TestCase):
+    """Filtro de cidade (15/12/2026): cidade de faturamento + UF, em cascata com os outros."""
+
+    def test_cidade(self):
+        import pandas as pd
+        from . import comercial as bi
+        df = pd.DataFrame([
+            {'CIDADE_FAT': 'Caçapava do Sul', 'UF_FAT': 'RS', 'REPRESENTANTE': 'A', 'VALOR': 1.0},
+            {'CIDADE_FAT': 'Bagé-RS', 'UF_FAT': 'RS', 'REPRESENTANTE': 'B', 'VALOR': 2.0},
+            {'CIDADE_FAT': '', 'UF_FAT': 'RS', 'REPRESENTANTE': 'B', 'VALOR': 4.0},
+        ])
+        mapa_min = {k: c for k, c in bi.FILTROS.items() if k in ('cidade', 'representante')}
+        self.assertEqual(bi._com_cidade(df)['CIDADE_UF'].tolist(), ['Caçapava do Sul/RS', 'Bagé-RS', ''])
+        self.assertEqual(bi.filtrar(df, {'cidade': ['Bagé-RS']})['VALOR'].tolist(), [2.0])
+        op = bi.opcoes(df, bi.FILTROS, {'representante': ['A']})
+        self.assertEqual(op['cidade'], ['Caçapava do Sul/RS'])
+        self.assertEqual(op['filial'], [])   # coluna ausente não quebra
+        self.assertTrue(mapa_min)

@@ -38,6 +38,7 @@ PERIODO_MAX_DIAS = 3 * 366
 FILTROS = {
     'filial': 'FILIAL', 'regiao': 'REGIAO', 'segmento': 'SEGMENTO', 'grupo': 'GRUPO_GESTAO',
     'representante': 'REPRESENTANTE', 'cliente': 'CLIENTE', 'natureza': 'NATUREZA', 'produto': 'PRODUTO',
+    'cidade': 'CIDADE_UF',   # 15/12/2026: cidade de faturamento da nota + UF ("Caçapava do Sul/RS")
 }
 # Naturezas que o segmentador "Nat. Operação" do Power BI deixa marcadas (prints de
 # 23/11/2026). Com elas, 2026 até 22/11 bateu com o BI: R$ 126,9 mi; novembro R$ 6,34 mi
@@ -151,7 +152,27 @@ def ler_faturamento(desde: date, ate: date) -> pd.DataFrame:
     return df
 
 
+def _cidade_uf(cidade: str, uf: str) -> str:
+    cidade, uf = (cidade or '').strip(), (uf or '').strip()
+    if not cidade:
+        return ''
+    return cidade if not uf or cidade.upper().endswith(uf.upper()) else f'{cidade}/{uf}'
+
+
+def _com_cidade(df: pd.DataFrame) -> pd.DataFrame:
+    """Coluna CIDADE_UF do filtro de cidade. Derivada aqui (e não só no preparar) porque o DataFrame
+    fica 10 min no cache e os testes montam o seu sem ela."""
+    if 'CIDADE_UF' in df.columns or 'CIDADE_FAT' not in df.columns:
+        return df
+    df = df.copy()
+    uf = df['UF_FAT'] if 'UF_FAT' in df.columns else pd.Series('', index=df.index)
+    df['CIDADE_UF'] = [_cidade_uf(c, u) for c, u in zip(df['CIDADE_FAT'].fillna(''), uf.fillna(''))]
+    return df
+
+
 def filtrar(df: pd.DataFrame, filtros: dict[str, list[str]], mapa: dict[str, str] = FILTROS) -> pd.DataFrame:
+    if mapa is FILTROS and (filtros or {}).get('cidade'):
+        df = _com_cidade(df)
     for k, valores in (filtros or {}).items():
         col = mapa.get(k)
         if col and valores:
@@ -183,8 +204,13 @@ def opcoes(df: pd.DataFrame, mapa: dict[str, str] = FILTROS, filtros: dict[str, 
     (segmento Industrial → grupo de gestão só Cal Industrial e Cal Sucro), mas não o próprio — dá para marcar
     mais de um valor. O que já está marcado continua na lista mesmo que os outros filtros o excluam."""
     filtros = {k: v for k, v in (filtros or {}).items() if v and k in mapa}
+    if mapa is FILTROS:
+        df = _com_cidade(df)
     saida = {}
     for k, c in mapa.items():
+        if c not in df.columns:
+            saida[k] = sorted(filtros.get(k, []))
+            continue
         base = filtrar(df, {o: v for o, v in filtros.items() if o != k}, mapa) if filtros else df
         valores = {v for v in base[c].dropna().unique().tolist() if v} | set(filtros.get(k, []))
         saida[k] = sorted(valores)
