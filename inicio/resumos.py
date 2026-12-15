@@ -218,7 +218,7 @@ def _comercial(p: dict, recorte: str = 'total') -> dict:
         'meta': meta,
         'segmentos': segs[:8],
         'dias': [{'dia': d['dia'], 'data': d['data'], 'valor': d['valor'], 'faturamento': d['faturamento'],
-                  'futuro': d['dia'] > ate_dia} for d in m['dias']],
+                  'ano_anterior_valor': d.get('ano_anterior_valor'), 'futuro': d['dia'] > ate_dia} for d in m['dias']],
         'dia_escolhido': dia_sel,
         'melhor_dia': {'data': melhor['data'], 'valor': melhor['valor']} if melhor else None,
         'ultima_nota': m['ultima_nota'],

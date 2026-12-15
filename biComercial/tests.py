@@ -53,6 +53,7 @@ class MesDiarioTests(TestCase):
             self.assertEqual(ler.call_args_list[1].args, (date(2025, 11, 1), date(2025, 11, 30)))
             self.assertEqual((m['ano_anterior']['mes'], m['ano_anterior']['ate']), ('2025-11', '2025-11-10'))
             self.assertEqual(len(m['dias']), 30)
+            self.assertIn('ano_anterior_valor', m['dias'][0])
             self.assertEqual((m['totais']['valor'], m['totais']['notas'], m['totais']['dias_com_venda']), (500.0, 2, 2))
             # mês corrente: outubro só até o dia 10
             self.assertEqual((m['anterior']['mesmo_periodo']['valor'], m['anterior']['mes_inteiro']['valor']), (100.0, 600.0))

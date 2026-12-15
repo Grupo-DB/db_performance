@@ -333,8 +333,11 @@ def mes_diario(mes: str, filtros: dict[str, list[str]] | None = None, hoje: date
     aa_ini = ini.replace(year=ini.year - 1)
     aa_fim = (aa_ini.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
     aa_corte = aa_ini + timedelta(days=min(ate_dia, aa_fim.day) - 1)
+    aa_dia, aa_carr = {}, {}
     try:
         aa = filtrar(ler_faturamento(aa_ini, aa_fim), filtros or {})
+        aa_dia = aa.groupby(aa.DATA.dt.day).VALOR.sum().to_dict()
+        aa_carr = aa[aa.CARR].groupby(aa[aa.CARR].DATA.dt.day).TN.sum().to_dict()
         ano_anterior = {'mes': aa_ini.strftime('%Y-%m'), 'ate': aa_corte.isoformat(),
                         'mesmo_periodo': _totais(aa[aa.DATA <= pd.Timestamp(aa_corte)]), 'mes_inteiro': _totais(aa)}
     except Exception as exc:   # o comparativo extra não derruba o mês
@@ -356,7 +359,10 @@ def mes_diario(mes: str, filtros: dict[str, list[str]] | None = None, hoje: date
         dias.append({**_linha(r, data=d.isoformat(), dia=d.day, semana=DIAS_SEMANA[d.weekday()]),
                      'notas': int(notas_dia.get(ts, 0)), 'clientes': int(cli_dia.get(ts, 0)),
                      'futuro': d > hoje, 'anterior_valor': _r(ant_dia.get(d.day, 0.0)),
-                     'anterior_carregamento_t': _r(ant_carr.get(d.day, 0.0), 3)})
+                     'anterior_carregamento_t': _r(ant_carr.get(d.day, 0.0), 3),
+                     # 15/12/2026: mesmo dia do ano anterior (None = sem leitura do ano anterior)
+                     'ano_anterior_valor': _r(aa_dia.get(d.day, 0.0)) if ano_anterior else None,
+                     'ano_anterior_carregamento_t': _r(aa_carr.get(d.day, 0.0), 3) if ano_anterior else None})
         d += timedelta(days=1)
 
     segmentos = []
