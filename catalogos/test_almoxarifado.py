@@ -400,3 +400,12 @@ class FotoEndpointTests(TestCase):
             self.assertIsNone(self.client.get('/catalogos/erp/almoxarifado/foto/1/').json()['imagem'])
         self.client.force_authenticate(None)
         self.assertIn(self.client.get('/catalogos/erp/almoxarifado/foto/1/').status_code, (401, 403))
+
+
+class CompraSoProdutoTests(SimpleTestCase):
+    """15/12/2026: requisição de serviço (PCOMPRODSERV 'S') não entra: o código é do SERVICO (OC 144339)."""
+
+    def test_sql_filtra_produto(self):
+        from . import almoxarifado as ax
+        self.assertIn("PC.PCOMPRODSERV = 'P'", ax._SQL_COMPRAS)
+        self.assertIn("PC.PCOMPRODSERV = 'P'", ax._SQL_COTACOES)

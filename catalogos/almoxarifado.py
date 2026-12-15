@@ -272,6 +272,9 @@ _SQL_COMPRAS = """
     ) NP
     WHERE PC.PCOMEMP = :emp AND I.IPCOMSIT IN (0, 1, 2) AND PC.PCOMSIT IN (0, 3)
       AND I.IPCOMITEM > 0 {filtro_filial}
+      -- 15/12/2026: só requisição de PRODUTO. Na de serviço (PCOMPRODSERV 'S') o IPCOMITEM é o código
+      -- do SERVICO e colidia com o item de estoque de mesmo número (OC 144339: serviço 281 × item 281).
+      AND PC.PCOMPRODSERV = 'P'
       AND (PC.PCOMDATA >= :desde OR O.PCODATAORDEM >= :desde)
 """
 
@@ -292,6 +295,7 @@ _SQL_COTACOES = """
     LEFT JOIN FORNECEDOR F ON F.FORCOD = P.PCOFOR
     WHERE P.PCOSIT = 0 AND I.IPCOMSIT = 1 AND PC.PCOMEMP = :emp AND PC.PCOMSIT IN (0, 3)
       AND I.IPCOMITEM > 0 AND PC.PCOMDATA >= :desde {filtro_filial}
+      AND PC.PCOMPRODSERV = 'P'          -- serviço tem outro cadastro (15/12/2026)
 """
 
 # PCOTIPOFRETE (DICIONARIO_COLUNA)
