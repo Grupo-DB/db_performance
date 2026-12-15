@@ -668,6 +668,22 @@ class FotoEquipamentoPecas(models.Model):
 # e compra em andamento vêm do SGA na hora (catalogos/itens_criticos.py).
 # ---------------------------------------------------------------------------------------------------------
 
+class VisualizacaoCritica(models.Model):
+    """15/12/2026: um conjunto de listas (ex.: "DB Matriz", "ATM"). Cada unidade monta a sua sem mexer na das outras."""
+    nome = models.CharField(max_length=60, unique=True)
+    ordem = models.PositiveIntegerField(default=0)
+    criado_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    criado_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = 'Visualização de itens críticos'
+        verbose_name_plural = 'Visualizações de itens críticos'
+        ordering = ('ordem', 'id')
+
+    def __str__(self):
+        return self.nome
+
+
 class ListaCritica(models.Model):
     """Uma lista de acompanhamento (ex.: Lubrificantes), de uma filial, com as regras do aviso."""
     nome = models.CharField(max_length=80)
@@ -691,6 +707,8 @@ class ListaCritica(models.Model):
     criado_em = models.DateTimeField(auto_now_add=True)
     # 14/12/2026: lista pessoal (só o dono vê e edita); vazio = lista da empresa.
     dono = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True, related_name='listas_criticas')
+    # 15/12/2026: em qual visualização a lista aparece (vazio = na primeira).
+    visualizacao = models.ForeignKey(VisualizacaoCritica, on_delete=models.SET_NULL, null=True, blank=True, related_name='listas')
 
     class Meta:
         verbose_name = 'Lista de itens críticos'

@@ -1466,6 +1466,13 @@ def _criticos_lista_campos(dados, lista):
         if not nome:
             return 'Informe o nome da lista.'
         lista.nome = nome
+    if dados.get('visualizacao') not in (None, ''):
+        # 15/12/2026: em qual visualização a lista aparece.
+        from .models import VisualizacaoCritica
+        v = VisualizacaoCritica.objects.filter(pk=dados.get('visualizacao')).first() if str(dados.get('visualizacao')).isdigit() else None
+        if not v:
+            return 'Visualização não encontrada.'
+        lista.visualizacao = v
     for campo in ('filial', 'base_dias', 'atencao_dias'):
         if campo in dados:
             try:
@@ -1525,9 +1532,67 @@ def almoxarifado_criticos_listas(request):
     msg = _criticos_lista_campos({'nome': '', **request.data}, lista)
     if msg:
         return Response({'erro': msg}, status=status.HTTP_400_BAD_REQUEST)
+    if not lista.visualizacao_id:
+        from .models import VisualizacaoCritica
+        lista.visualizacao = VisualizacaoCritica.objects.first()
     lista.save()
     from . import itens_criticos
     return Response(itens_criticos.lista_dict(lista), status=status.HTTP_201_CREATED)
+
+
+def _criticos_vis_nome(request, atual=None):
+    from .models import VisualizacaoCritica
+
+    nome = str(request.data.get('nome') or '').strip()[:60]
+    if not nome:
+        return None, 'Informe o nome da visualização.'
+    if VisualizacaoCritica.objects.filter(nome__iexact=nome).exclude(pk=getattr(atual, 'pk', None)).exists():
+        return None, 'Já existe uma visualização com esse nome.'
+    return nome, None
+
+
+@api_view(['POST'])
+def almoxarifado_criticos_visualizacoes(request):
+    """15/12/2026: cria uma visualização {nome} (quem edita as listas da empresa)."""
+    from .models import VisualizacaoCritica
+
+    erro = _almox_acesso(request, editar=True)
+    if erro:
+        return erro
+    nome, msg = _criticos_vis_nome(request)
+    if msg:
+        return Response({'erro': msg}, status=status.HTTP_400_BAD_REQUEST)
+    ordem = (VisualizacaoCritica.objects.order_by('-ordem').values_list('ordem', flat=True).first() or 0) + 1
+    v = VisualizacaoCritica.objects.create(nome=nome, ordem=ordem, criado_por=request.user)
+    return Response({'id': v.id, 'nome': v.nome, 'ordem': v.ordem}, status=status.HTTP_201_CREATED)
+
+
+@api_view(['PATCH', 'DELETE'])
+def almoxarifado_criticos_visualizacao(request, pk):
+    """15/12/2026: renomeia {nome} ou apaga (só vazia de listas da empresa; as pessoais vão para a primeira)."""
+    from .models import VisualizacaoCritica
+
+    erro = _almox_acesso(request, editar=True)
+    if erro:
+        return erro
+    v = VisualizacaoCritica.objects.filter(pk=pk).first()
+    if not v:
+        return Response({'erro': 'Visualização não encontrada.'}, status=status.HTTP_404_NOT_FOUND)
+    if request.method == 'DELETE':
+        if v.listas.filter(dono__isnull=True).exists():
+            return Response({'erro': 'Mova ou apague as listas desta visualização antes.'}, status=status.HTTP_400_BAD_REQUEST)
+        if VisualizacaoCritica.objects.count() <= 1:
+            return Response({'erro': 'Precisa ficar ao menos uma visualização.'}, status=status.HTTP_400_BAD_REQUEST)
+        primeira = VisualizacaoCritica.objects.exclude(pk=v.pk).first()
+        v.listas.update(visualizacao=primeira)
+        v.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    nome, msg = _criticos_vis_nome(request, v)
+    if msg:
+        return Response({'erro': msg}, status=status.HTTP_400_BAD_REQUEST)
+    v.nome = nome
+    v.save(update_fields=['nome'])
+    return Response({'id': v.id, 'nome': v.nome, 'ordem': v.ordem})
 
 
 @api_view(['PATCH', 'DELETE'])

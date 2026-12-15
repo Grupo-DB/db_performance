@@ -186,7 +186,7 @@ def lista_dict(lista) -> dict:
             'base_dias': lista.base_dias, 'atencao_dias': lista.atencao_dias, 'excesso_dias': lista.excesso_dias,
             'regras_secao': getattr(lista, 'regras_secao', None) or {}, 'ordem': lista.ordem,
             'grupos_sga': getattr(lista, 'grupos_sga', None) or [], 'codigos_fora': getattr(lista, 'codigos_fora', None) or [],
-            'pessoal': bool(getattr(lista, 'dono_id', None))}
+            'pessoal': bool(getattr(lista, 'dono_id', None)), 'visualizacao': getattr(lista, 'visualizacao_id', None)}
 
 
 def contar(itens: list[dict]) -> dict:
@@ -445,4 +445,14 @@ def painel(hoje: date | None = None, usuario=None) -> dict:
         mov_f[filial] = ins.preparar_movimento(ins.ler_movimento(filial, codigos, desde))
     dados = montar(listas, df_f, mov_f, hoje)
     dados['filiais'] = ax.filiais()
+    dados['visualizacoes'] = visualizacoes()
     return dados
+
+
+def visualizacoes() -> list[dict]:
+    """15/12/2026: as visualizações (conjuntos de listas), na ordem; sempre há ao menos uma."""
+    from .models import VisualizacaoCritica
+
+    if not VisualizacaoCritica.objects.exists():
+        VisualizacaoCritica.objects.get_or_create(nome='DB Matriz', defaults={'ordem': 0})
+    return [{'id': v.id, 'nome': v.nome, 'ordem': v.ordem} for v in VisualizacaoCritica.objects.all()]

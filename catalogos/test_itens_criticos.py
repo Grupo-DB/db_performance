@@ -489,3 +489,46 @@ class ListasPessoaisTests(TestCase):
         self.cli(self.ana).put(url, {'requisicao': 77051, 'codigo': 318, 'texto': ''}, format='json')
         self.assertEqual(self.cli(self.ana).get(url).data, {})
         self.assertEqual(self.cli(self.ana).put(url, {'requisicao': 'x', 'codigo': 1, 'texto': 'a'}, format='json').status_code, 400)
+
+
+class VisualizacoesTests(TestCase):
+    """15/12/2026: visualizações (conjuntos de listas): cada unidade monta a sua sem mexer nas outras."""
+
+    def setUp(self):
+        self.gestor = User.objects.create_user('g')
+        self.gestor.groups.add(Group.objects.create(name='comprasGestor'))
+        self.comprador = User.objects.create_user('c')
+        self.comprador.groups.add(Group.objects.create(name='comprasComprador'))
+
+    def cli(self, u):
+        c = APIClient()
+        c.force_authenticate(u)
+        return c
+
+    def test_criar_mover_apagar(self):
+        from .models import VisualizacaoCritica
+        base = '/catalogos/erp/almoxarifado/criticos/visualizacoes/'
+        padrao = ic.visualizacoes()[0]
+        self.assertEqual(padrao['nome'], 'DB Matriz')
+        g = self.cli(self.gestor)
+        self.assertEqual(self.cli(self.comprador).post(base, {'nome': 'ATM'}, format='json').status_code, 403)
+        self.assertEqual(g.post(base, {'nome': 'db matriz'}, format='json').status_code, 400)
+        r = g.post(base, {'nome': 'ATM'}, format='json')
+        self.assertEqual(r.status_code, 201)
+        atm = r.data['id']
+        # lista nova sem visualização vai para a primeira; com, para a escolhida
+        r1 = g.post('/catalogos/erp/almoxarifado/criticos/listas/', {'nome': 'Lub matriz'}, format='json')
+        r2 = g.post('/catalogos/erp/almoxarifado/criticos/listas/', {'nome': 'Embalagens ATM', 'filial': 3, 'visualizacao': atm}, format='json')
+        self.assertEqual((r1.data['visualizacao'], r2.data['visualizacao']), (padrao['id'], atm))
+        # pessoal de quem não edita também escolhe a visualização
+        r3 = self.cli(self.comprador).post('/catalogos/erp/almoxarifado/criticos/listas/', {'nome': 'Minha', 'pessoal': True, 'visualizacao': atm}, format='json')
+        self.assertEqual(r3.data['visualizacao'], atm)
+        self.assertEqual(g.post('/catalogos/erp/almoxarifado/criticos/listas/', {'nome': 'X', 'visualizacao': 999}, format='json').status_code, 400)
+        # não apaga com lista da empresa dentro; mover a lista libera
+        self.assertEqual(g.delete(f'{base}{atm}/').status_code, 400)
+        g.patch(f'/catalogos/erp/almoxarifado/criticos/listas/{r2.data["id"]}/', {'visualizacao': padrao['id']}, format='json')
+        self.assertEqual(g.patch(f'{base}{atm}/', {'nome': 'UP ATM'}, format='json').data['nome'], 'UP ATM')
+        self.assertEqual(g.delete(f'{base}{atm}/').status_code, 204)
+        self.assertEqual(ListaCritica.objects.get(pk=r3.data['id']).visualizacao_id, padrao['id'])   # a pessoal volta para a primeira
+        self.assertEqual(g.delete(f'{base}{padrao["id"]}/').status_code, 400)                          # tem lista da empresa
+        self.assertEqual(VisualizacaoCritica.objects.count(), 1)
