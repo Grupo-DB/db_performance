@@ -299,6 +299,20 @@ class GrupoDoSgaTests(TestCase):
         self.assertEqual(self.lista.itens.get(codigo=3).secao, 'FERRAMENTAS')
         self.assertEqual(self.lista.itens.get(codigo=9).secao, '')      # incluído à mão: fica como está
 
+    def test_api_secao_nos_sem_secao(self):
+        g = User.objects.create_user('g3')
+        g.groups.add(Group.objects.get_or_create(name='comprasGestor')[0])
+        c = APIClient()
+        c.force_authenticate(g)
+        ItemCritico.objects.create(lista=self.lista, codigo=21, secao='')
+        ItemCritico.objects.create(lista=self.lista, codigo=22, secao='Chaves')
+        r = c.patch(f'/catalogos/erp/almoxarifado/criticos/listas/{self.lista.pk}/', {'secao_sem_secao': 'FERRAMENTAS'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertGreaterEqual(r.data['secionados'], 1)
+        self.assertEqual(self.lista.itens.get(codigo=21).secao, 'FERRAMENTAS')
+        self.assertEqual(self.lista.itens.get(codigo=22).secao, 'Chaves')          # quem já tinha seção fica
+        self.assertFalse(self.lista.itens.filter(secao='').exists())
+
     def test_api_remover_secao(self):
         g = User.objects.create_user('g2')
         g.groups.add(Group.objects.create(name='comprasGestor'))

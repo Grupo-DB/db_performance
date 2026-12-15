@@ -1558,6 +1558,13 @@ def almoxarifado_criticos_lista(request, pk):
                 lista.codigos_fora = sorted({*(lista.codigos_fora or []), *cods})
             removidos = itens.delete()[0]
             lista.regras_secao = {k: v for k, v in (lista.regras_secao or {}).items() if k not in secoes}
+    secionados = 0
+    if 'secao_sem_secao' in request.data:
+        # 15/12/2026: pôr uma seção em todos os itens da lista que estão "sem seção" (os antigos, incluídos à mão).
+        secao = str(request.data.get('secao_sem_secao') or '').strip()[:60]
+        if not secao:
+            return Response({'erro': 'Informe a seção.'}, status=status.HTTP_400_BAD_REQUEST)
+        secionados = lista.itens.filter(secao='').update(secao=secao)
     if 'codigos_fora' in request.data:
         # Só para "deixar voltar" (esvaziar ou tirar alguns): não aceita código que não estava lá.
         manter = {int(c) for c in (request.data.get('codigos_fora') or []) if str(c).isdigit()}
@@ -1586,7 +1593,7 @@ def almoxarifado_criticos_lista(request, pk):
         entraram = itens_criticos.sincronizar(lista, df, pai, grupos=[c for c in cods if c not in antes], inicial=True)
     else:
         lista.save()
-    return Response({**itens_criticos.lista_dict(lista), 'entraram': entraram, 'removidos': removidos})
+    return Response({**itens_criticos.lista_dict(lista), 'entraram': entraram, 'removidos': removidos, 'secionados': secionados})
 
 
 @api_view(['GET'])
