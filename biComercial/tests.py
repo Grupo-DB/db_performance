@@ -48,7 +48,10 @@ class MesDiarioTests(TestCase):
         from . import comercial as bi
         with mock.patch.object(bi, 'ler_faturamento', return_value=self._df()) as ler:
             m = bi.mes_diario('2026-11', {}, hoje=date(2026, 11, 10))
-            self.assertEqual(ler.call_args.args, (date(2026, 10, 1), date(2026, 11, 30)))
+            self.assertEqual(ler.call_args_list[0].args, (date(2026, 10, 1), date(2026, 11, 30)))
+            # 15/12/2026: o mesmo mês do ano anterior (2ª leitura), cortado no mesmo dia.
+            self.assertEqual(ler.call_args_list[1].args, (date(2025, 11, 1), date(2025, 11, 30)))
+            self.assertEqual((m['ano_anterior']['mes'], m['ano_anterior']['ate']), ('2025-11', '2025-11-10'))
             self.assertEqual(len(m['dias']), 30)
             self.assertEqual((m['totais']['valor'], m['totais']['notas'], m['totais']['dias_com_venda']), (500.0, 2, 2))
             # mês corrente: outubro só até o dia 10

@@ -329,6 +329,18 @@ def mes_diario(mes: str, filtros: dict[str, list[str]] | None = None, hoje: date
     ant_corte = ant_ini + timedelta(days=min(ate_dia, ant_fim.day) - 1)
     ant_mesmo = ant[ant.DATA <= pd.Timestamp(ant_corte)]
 
+    # 15/12/2026: o mesmo mês do ano anterior, até o mesmo dia (29/02 vira 28/02).
+    aa_ini = ini.replace(year=ini.year - 1)
+    aa_fim = (aa_ini.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    aa_corte = aa_ini + timedelta(days=min(ate_dia, aa_fim.day) - 1)
+    try:
+        aa = filtrar(ler_faturamento(aa_ini, aa_fim), filtros or {})
+        ano_anterior = {'mes': aa_ini.strftime('%Y-%m'), 'ate': aa_corte.isoformat(),
+                        'mesmo_periodo': _totais(aa[aa.DATA <= pd.Timestamp(aa_corte)]), 'mes_inteiro': _totais(aa)}
+    except Exception as exc:   # o comparativo extra não derruba o mês
+        logger.warning('BI comercial: ano anterior indisponível: %s', exc)
+        ano_anterior = None
+
     soma_dia = _soma(df, ['DATA']).set_index('DATA')
     notas_dia = df[df.TIPO_NF == 'S'].groupby('DATA').NFCOD.nunique()
     cli_dia = df[df.TIPO_NF == 'S'].groupby('DATA').CLIENTE_COD.nunique()
@@ -363,6 +375,7 @@ def mes_diario(mes: str, filtros: dict[str, list[str]] | None = None, hoje: date
                    'media_dia_t': _r(sum(x['carregamento_t'] for x in com_venda) / len(com_venda), 3) if com_venda else 0.0},
         'anterior': {'mes': ant_ini.strftime('%Y-%m'), 'ate': ant_corte.isoformat(), 'mesmo_periodo': _totais(ant_mesmo),
                      'mes_inteiro': _totais(ant)},
+        'ano_anterior': ano_anterior,
         'melhor_dia': {'data': melhor['data'], 'valor': melhor['valor']} if melhor else None,
         'dias': dias,
         'segmentos': segmentos,

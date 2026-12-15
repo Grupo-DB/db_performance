@@ -183,6 +183,9 @@ def _comercial(p: dict, recorte: str = 'total') -> dict:
     acum['media_dia'] = round(acum['valor'] / len(com_venda), 2) if com_venda else 0.0
 
     ant = m['anterior']['mesmo_periodo']
+    # 15/12/2026: o mesmo período do ano anterior. Com um dia escolhido antes do fim, o BI já corta no mesmo dia.
+    aa = m.get('ano_anterior')
+    aap = aa['mesmo_periodo'] if aa else None
     # A meta do mês é da empresa toda: num recorte, compará-la com uma parte só confundiria.
     meta = (_meta_comercial_do_mes(p['ini']) or None) if recorte == 'total' else None
     segs = [{'segmento': s['segmento'], 'valor': round(sum(s['valores'][:ate_dia]), 2)} for s in m['segmentos']]
@@ -204,6 +207,11 @@ def _comercial(p: dict, recorte: str = 'total') -> dict:
         'totais': acum,
         'anterior': {'mes': m['anterior']['mes'], 'ate': m['anterior']['ate'], 'valor': ant['valor'],
                      'faturamento': ant['faturamento'], 'carregamento_t': ant['carregamento_t']},
+        'ano_anterior': {'mes': aa['mes'], 'ate': aa['ate'], 'valor': aap['valor'], 'faturamento': aap['faturamento'],
+                         'carregamento_t': aap['carregamento_t']} if aa else None,
+        'variacao_ano': {'valor': _variacao(acum['valor'], aap['valor']),
+                         'faturamento': _variacao(acum['faturamento'], aap['faturamento']),
+                         'carregamento_t': _variacao(acum['carregamento_t'], aap['carregamento_t'])} if aa else None,
         'variacao': {'valor': _variacao(acum['valor'], ant['valor']),
                      'faturamento': _variacao(acum['faturamento'], ant['faturamento']),
                      'carregamento_t': _variacao(acum['carregamento_t'], ant['carregamento_t'])},
