@@ -441,17 +441,16 @@ class CotacaoViewSet(viewsets.ModelViewSet):
                 item.update(_custo_cotacao(item['produto_cod'], item['filial'], item['preco_liquido'], item['prazo_final']))
         return resp
 
-    def create(self, request, *args, **kwargs):
-        ser = self.get_serializer(data=request.data)
-        ser.is_valid(raise_exception=True)
+    def _regra(self, ser):
+        """Lê o produto e o crédito no SGA e diz se passa direto: (campos para o save, erro)."""
         produtor = ser.validated_data['produtor']
         prod = ser.validated_data['produto_cod']
         try:
             itens = {p['cod']: p for p in erp_agro.produtos(0, produtor.cliente_sga)}
         except Exception as exc:
-            return _erro_sga(exc)
+            return None, _erro_sga(exc)
         if prod not in itens:
-            return Response({'detail': 'Produto sem preço padrão no SGA.'}, status=400)
+            return None, Response({'detail': 'Produto sem preço padrão no SGA.'}, status=400)
         padrao = itens[prod]['preco_padrao']
         pendencia = ''
         if produtor.cliente_sga:
@@ -467,18 +466,53 @@ class CotacaoViewSet(viewsets.ModelViewSet):
         else:
             pendencia = 'Prospect sem cadastro no SGA: o pedido só sai após análise de crédito.'
         agora = timezone.now()
-        # 15/12/2026: a bonificação baixa o preço efetivo (preço − bonificação): é ele que passa pela regra.
-        liquido = regras.preco_liquido(ser.validated_data['preco'], ser.validated_data.get('bonificacao'),
-                                       ser.validated_data.get('bonificacao_tipo') or 'MAIS')
-        direto = not regras.precisa_aprovacao(liquido, ser.validated_data['prazo_dias'], padrao)
-        c = ser.save(vendedor=vendedor_de(request.user), autor=request.user, produto_nome=itens[prod]['descricao'],
-                     unidade=itens[prod]['unidade'], preco_padrao=padrao, pendencia_credito=pendencia,
-                     retirada=regras.primeiro_do_mes(ser.validated_data['retirada']),
-                     status='APROVADA' if direto else 'AGUARDANDO', aprovada_direto=direto,
-                     aprovada_em=agora if direto else None)
+        # A bonificação baixa o preço efetivo: é ele que passa pela regra (regras.preco_liquido).
+        vd = ser.validated_data
+        liquido = regras.preco_liquido(vd['preco'], vd.get('bonificacao'), vd.get('bonificacao_tipo') or 'MAIS',
+                                       vd.get('bonificacao_base'))
+        direto = not regras.precisa_aprovacao(liquido, vd['prazo_dias'], padrao)
+        return dict(produto_nome=itens[prod]['descricao'], unidade=itens[prod]['unidade'], preco_padrao=padrao,
+                    pendencia_credito=pendencia, retirada=regras.primeiro_do_mes(vd['retirada']),
+                    status='APROVADA' if direto else 'AGUARDANDO', aprovada_direto=direto,
+                    aprovada_em=agora if direto else None), None
+
+    def create(self, request, *args, **kwargs):
+        ser = self.get_serializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        campos, erro = self._regra(ser)
+        if erro:
+            return erro
+        c = ser.save(vendedor=vendedor_de(request.user), autor=request.user, **campos)
         if c.status == 'AGUARDANDO':
             avisos.nova(c, request.user)
         return Response(self.get_serializer(c).data, status=201)
+
+    EDITAVEIS = ('AGUARDANDO', 'CONTRAPROPOSTA', 'APROVADA')
+
+    @action(detail=True, methods=['post'])
+    def editar(self, request, pk=None):
+        """
+        16/12/2026: o vendedor muda a cotação até o cliente fechar (aguardando, contraproposta ou aprovada).
+        Volta para a regra como se fosse nova: no preço padrão aprova na hora; fora dele vai de novo ao gestor
+        (a decisão e a contraproposta anteriores caem).
+        """
+        c = self.get_object()
+        if c.status not in self.EDITAVEIS:
+            return Response({'detail': 'Cotação já fechada com o cliente (ou encerrada): não dá para editar.'}, status=400)
+        dono = (c.vendedor and c.vendedor.user_id == request.user.pk) or c.autor_id == request.user.pk
+        if not (dono or eh_gestor(request.user)):
+            return Response({'detail': 'Só o vendedor da cotação (ou o gestor) edita.'}, status=403)
+        dados = {**request.data, 'produtor': c.produtor_id}
+        ser = self.get_serializer(c, data=dados)
+        ser.is_valid(raise_exception=True)
+        campos, erro = self._regra(ser)
+        if erro:
+            return erro
+        c = ser.save(**campos, editada_em=timezone.now(), decidido_por=None, decidido_em=None, recado='',
+                     contra_preco=None, contra_prazo=None, contra_condicao='', respondida_em=None)
+        if c.status == 'AGUARDANDO':
+            avisos.nova(c, request.user)
+        return Response(self.get_serializer(c).data)
 
     def retrieve(self, request, *args, **kwargs):
         c = self.get_object()

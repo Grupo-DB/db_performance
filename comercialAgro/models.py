@@ -229,6 +229,10 @@ class Cotacao(models.Model):
     # 16/12/2026: conta da bonificação (planilha do Lucas): MAIS = Q·b ÷ (P − b); COMPLEMENTO = Q·b ÷ P.
     bonificacao_tipo = models.CharField(max_length=12, choices=[('MAIS', '+ Bonificação'), ('COMPLEMENTO', 'Complemento')],
                                         default='MAIS')
+    # 16/12/2026: preço de venda de referência da bonificação (padrão R$ 90 no app); vazio = o preço da cotação.
+    bonificacao_base = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    # Editada pelo vendedor antes do cliente fechar (volta para a regra de aprovação).
+    editada_em = models.DateTimeField(null=True, blank=True)
     calagem = models.JSONField(default=dict, blank=True)
     pendencia_credito = models.CharField(max_length=200, blank=True, default='')
 
@@ -274,12 +278,13 @@ class Cotacao(models.Model):
     @property
     def preco_liquido(self) -> Decimal:
         """Preço efetivo por tonelada entregue (é o que vale na aprovação e na margem): ver regras.preco_liquido."""
-        return regras.preco_liquido(self.preco_final, self.bonificacao, self.bonificacao_tipo)
+        return regras.preco_liquido(self.preco_final, self.bonificacao, self.bonificacao_tipo, self.bonificacao_base)
 
     @property
     def volume_bonificado(self) -> Decimal:
         """Toneladas a mais na nota por causa da bonificação."""
-        return regras.volume_bonificado(self.volume_t, self.preco_final, self.bonificacao, self.bonificacao_tipo)
+        return regras.volume_bonificado(self.volume_t, self.preco_final, self.bonificacao, self.bonificacao_tipo,
+                                        self.bonificacao_base)
 
     @property
     def volume_nota(self) -> Decimal:

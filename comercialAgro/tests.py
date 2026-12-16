@@ -202,6 +202,28 @@ class FluxoTests(TestCase):
             'proximo_passo': 'Ligar', 'proximo_data': '2026-12-09', 'calagem': calc}, format='json')
         self.assertEqual((r.status_code, r.data.get('calagem')), (201, calc))
 
+    def test_bonificacao_base_e_edicao(self, *_):
+        """16/12/2026: bonificação sobre o preço de referência (90) e cotação editável até o cliente fechar."""
+        v = self.cli(self.vend_user)
+        p = Produtor.objects.create(nome='Ernesto')
+        base = {'produtor': p.id, 'produto_cod': 1, 'volume_t': '100', 'retirada': '2027-05-15', 'preco': '92', 'prazo_dias': 0}
+        # Complemento sobre 90: 100 × 9 ÷ 90 = 10 t; efetivo 92 × 100 ÷ 110 = 83,64
+        r = v.post('/comercialAgro/cotacoes/', {**base, 'bonificacao': '9', 'bonificacao_tipo': 'COMPLEMENTO', 'bonificacao_base': '90'}, format='json')
+        self.assertEqual((r.status_code, r.data['volume_bonificado'], r.data['preco_liquido'], r.data['status']), (201, '10.00', '83.64', 'AGUARDANDO'))
+        cid = r.data['id']
+        # + bonificação sobre 90: 100 × 9 ÷ 81 = 11,11 t
+        r = v.post(f'/comercialAgro/cotacoes/{cid}/editar/', {**base, 'bonificacao': '9', 'bonificacao_tipo': 'MAIS', 'bonificacao_base': '90'}, format='json')
+        self.assertEqual((r.status_code, r.data['volume_bonificado'], r.data['status']), (200, '11.11', 'AGUARDANDO'), r.data)
+        self.assertIsNotNone(r.data['editada_em'])
+        # contraproposta do gestor; o vendedor edita → volta para o gestor (APROVAR_TODAS) e a contra cai
+        self.cli(self.gestor).post(f'/comercialAgro/cotacoes/{cid}/decidir/', {'acao': 'contrapropor', 'preco': 91, 'prazo': 0}, format='json')
+        r = v.post(f'/comercialAgro/cotacoes/{cid}/editar/', {**base, 'volume_t': '120', 'bonificacao': '0'}, format='json')
+        self.assertEqual((r.data['status'], r.data['contra_preco'], r.data['volume_t'], r.data['bonificacao']), ('AGUARDANDO', None, '120.00', '0.00'))
+        self.cli(self.gestor).post(f'/comercialAgro/cotacoes/{cid}/decidir/', {'acao': 'aprovar'}, format='json')
+        self.assertEqual(self.cli(self.outro).post(f'/comercialAgro/cotacoes/{cid}/editar/', base, format='json').status_code, 403)
+        v.post(f'/comercialAgro/cotacoes/{cid}/confirmar/', {}, format='json')
+        self.assertEqual(v.post(f'/comercialAgro/cotacoes/{cid}/editar/', base, format='json').status_code, 400)
+
     def test_parcelas(self, *_):
         """15/12/2026: parcelas com o dia de cada uma; prazo médio no à vista; conferência pelo último vencimento."""
         from datetime import timedelta

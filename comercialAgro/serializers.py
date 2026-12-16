@@ -136,7 +136,7 @@ class CotacaoSerializer(serializers.ModelSerializer):
             'vendedor', 'vendedor_nome', 'carteira', 'status', 'status_rotulo',
             'produto_cod', 'produto_nome', 'unidade', 'filial', 'volume_t', 'retirada',
             'preco', 'preco_padrao', 'prazo_dias', 'data_pagamento', 'parcelas', 'justificativa', 'pendencia_credito',
-            'bonificacao', 'bonificacao_tipo', 'preco_liquido', 'volume_bonificado', 'volume_nota', 'calagem',
+            'bonificacao', 'bonificacao_tipo', 'bonificacao_base', 'editada_em', 'preco_liquido', 'volume_bonificado', 'volume_nota', 'calagem',
             'a_vista', 'desconto', 'desconto_efetivo', 'preco_final', 'prazo_final',
             'decidido_por_nome', 'decidido_em', 'aprovada_direto', 'aprovada_em',
             'contra_preco', 'contra_prazo', 'contra_condicao', 'contra_condicao_rotulo', 'recado', 'respondida_em',
@@ -147,7 +147,7 @@ class CotacaoSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [f for f in fields if f not in (
             'produtor', 'contato', 'produto_cod', 'filial', 'volume_t', 'retirada', 'preco', 'prazo_dias', 'data_pagamento', 'parcelas', 'justificativa',
-            'bonificacao', 'bonificacao_tipo', 'calagem')]
+            'bonificacao', 'bonificacao_tipo', 'bonificacao_base', 'calagem')]
 
     def get_vendedor_nome(self, o):
         return o.vendedor.nome if o.vendedor else _nome(o.autor)
@@ -202,9 +202,12 @@ class CotacaoSerializer(serializers.ModelSerializer):
             attrs['prazo_dias'] = regras.prazo_ate(data, hoje)
         elif 'prazo_dias' in attrs and attrs['prazo_dias'] not in regras.PRAZOS:
             raise serializers.ValidationError({'prazo_dias': 'Prazo deve ser à vista, 30, 60 ou 90 dias, ou uma data de pagamento.'})
-        b, preco = attrs.get('bonificacao'), attrs.get('preco')
-        if b is not None and preco is not None and b >= preco:
-            raise serializers.ValidationError({'bonificacao': 'A bonificação tem que ser menor que o preço.'})
+        b, preco, base = attrs.get('bonificacao'), attrs.get('preco'), attrs.get('bonificacao_base')
+        ref = base or preco
+        if b and ref is not None and b >= ref:
+            raise serializers.ValidationError({'bonificacao': 'A bonificação tem que ser menor que o preço de venda de referência.'})
+        if base is not None and base <= 0:
+            raise serializers.ValidationError({'bonificacao_base': 'Preço de venda de referência inválido.'})
         return attrs
 
     def validate_bonificacao(self, v):

@@ -86,28 +86,36 @@ def precisa_aprovacao(preco, prazo_dias: int, padrao) -> bool:
 MAX_PARCELAS = 12
 
 
-# 16/12/2026: bonificação como na planilha "Cálculo (Bonificação)" do Lucas. b = R$/t, P = preço de venda,
-# Q = volume pago. A nota sai no preço cheio P com mais volume:
-#   MAIS (+ bonificação):  bonificado = Q·b ÷ (P − b)   → efetivo P − b (a parte bonificada também "rende")
-#   COMPLEMENTO:           bonificado = Q·b ÷ P         → efetivo Q·P ÷ (Q + bonificado) = P² ÷ (P + b)
+# 16/12/2026: bonificação como na planilha "Cálculo (Bonificação)" do Lucas. b = R$/t, B = preço de venda de
+# referência da bonificação (padrão R$ 90; vazio = o preço da cotação, como nas cotações antigas), P = preço
+# da cotação, Q = volume pago. A nota sai no preço P com mais volume:
+#   MAIS (+ bonificação):  bonificado = Q·b ÷ (B − b)
+#   COMPLEMENTO:           bonificado = Q·b ÷ B
+# e o preço efetivo por tonelada entregue é Q·P ÷ (Q + bonificado) — com B = P dá P − b no MAIS.
 BONIF_TIPOS = ('MAIS', 'COMPLEMENTO')
+BONIF_BASE_PADRAO = Decimal('90')
 
 
-def preco_liquido(preco, bonif, tipo: str = 'MAIS') -> Decimal:
-    preco, bonif = Decimal(str(preco or 0)), Decimal(str(bonif or 0))
-    if not bonif or preco <= 0:
-        return preco
-    if tipo == 'COMPLEMENTO':
-        return (preco * preco / (preco + bonif)).quantize(Decimal('0.01'))
-    return preco - bonif
-
-
-def volume_bonificado(volume, preco, bonif, tipo: str = 'MAIS') -> Decimal:
-    volume, preco, bonif = Decimal(str(volume or 0)), Decimal(str(preco or 0)), Decimal(str(bonif or 0))
-    base = preco if tipo == 'COMPLEMENTO' else preco - bonif
-    if not bonif or base <= 0:
+def _fator_bonif(bonif, tipo, base) -> Decimal:
+    """Toneladas bonificadas por tonelada paga (0 = sem bonificação)."""
+    b, base = Decimal(str(bonif or 0)), Decimal(str(base or 0))
+    div = base if tipo == 'COMPLEMENTO' else base - b
+    if not b or div <= 0:
         return Decimal('0')
-    return (volume * bonif / base).quantize(Decimal('0.01'))
+    return b / div
+
+
+def preco_liquido(preco, bonif, tipo: str = 'MAIS', base=None) -> Decimal:
+    preco = Decimal(str(preco or 0))
+    f = _fator_bonif(bonif, tipo, base if base else preco)
+    if not f or preco <= 0:
+        return preco
+    return (preco / (1 + f)).quantize(Decimal('0.01'))
+
+
+def volume_bonificado(volume, preco, bonif, tipo: str = 'MAIS', base=None) -> Decimal:
+    f = _fator_bonif(bonif, tipo, base if base else preco)
+    return (Decimal(str(volume or 0)) * f).quantize(Decimal('0.01'))
 
 
 def prazo_medio(parcelas: list[date], hoje: date) -> int:
