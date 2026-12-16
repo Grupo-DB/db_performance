@@ -4,17 +4,21 @@ Mural da Manutenção Pesada (16/12/2026).
 Acesso: ver = Admin, Master, ManutencaoPesada, ManutencaoPesadaMural, ManutencaoPainel;
 editar (situação e vínculos) = Admin, Master, ManutencaoPesada. Grupos criados na migration 0002.
 """
+import io
 from datetime import date, timedelta
 
+from django.core.files.base import ContentFile
 from django.db import transaction
+from django.http import FileResponse, Http404
+from PIL import Image, ImageOps, UnidentifiedImageError
 from django.utils import timezone
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import erp, regras
-from .models import (GRAVIDADES, OPERANDO, SISTEMAS, SITUACOES, HistoricoSituacao, ProblemaEquipamento,
-                     SituacaoEquipamento, VinculoOS)
+from .models import (GRAVIDADES, OPERANDO, PRIVADO, SISTEMAS, SITUACOES, FotoEquipamento, HistoricoSituacao,
+                     ProblemaEquipamento, SituacaoEquipamento, VinculoOS)
 
 GRUPOS_VER = ('Admin', 'Master', 'ManutencaoPesada', 'ManutencaoPesadaMural', 'ManutencaoPainel')
 GRUPOS_EDITAR = ('Admin', 'Master', 'ManutencaoPesada')
@@ -101,6 +105,16 @@ def _proxima(planos: list[dict]) -> dict | None:
     return horas[0] if horas else (planos[0] if planos else None)
 
 
+def _fotos(codigos: set[int]) -> dict[int, dict]:
+    """Que foto cada equipamento tem: a do Manager vence a do SGA. ``v`` muda quando a foto muda (cache do navegador)."""
+    out = {f.equipamento: {'origem': 'manager', 'v': int(f.enviada_em.timestamp())}
+           for f in FotoEquipamento.objects.filter(equipamento__in=codigos)}
+    for c in _seguro(erp.com_foto_sga, set()):
+        if c in codigos and c not in out:
+            out[c] = {'origem': 'sga', 'v': 0}
+    return out
+
+
 def _dias_desde(iso: str | None) -> int | None:
     return (date.today() - date.fromisoformat(iso[:10])).days if iso else None
 
@@ -134,6 +148,7 @@ class MuralView(Base):
         horimetros = _seguro(_horimetros, {})
         oficina = _seguro(lambda: erp.ultima_oficina(codigos), {})
         preventivas = _seguro(lambda: _preventivas_por_equipamento(codigos), {})
+        fotos = _fotos(codigos)
 
         out, contagem = [], {k: 0 for k, _ in SITUACOES}
         for e in equipamentos:
@@ -155,6 +170,7 @@ class MuralView(Base):
                 'ultima_oficina': oficina.get(e['cod']),
                 'dias_sem_oficina': _dias_desde(oficina.get(e['cod'])),
                 'proxima_preventiva': _proxima(preventivas.get(e['cod'], [])),
+                'foto': fotos.get(e['cod']),
             })
         return Response({'equipamentos': out, 'resumo': contagem, 'total': len(out),
                          'pode_editar': _no_grupo(request.user, GRUPOS_EDITAR), 'gerado_em': timezone.now()})
@@ -190,6 +206,7 @@ class EquipamentoView(Base):
         problemas = [p for p in problemas if not p.resolvido_em or p.resolvido_em >= agora - timedelta(days=90)]
         return Response({
             **e, **sit,
+            'foto': _fotos({cod}).get(cod),
             'problemas': [_problema_dict(p) for p in problemas],
             'compras': _seguro(lambda: erp.compras(cod), None),
             'diesel': regras.diesel(leituras, cod, hoje) if leituras else None,
@@ -365,6 +382,96 @@ class ProblemaView(Base):
         _registrar(cod, f'Apagou o problema: {p.titulo}', request.user)
         p.delete()
         return Response(status=204)
+
+
+class FotoView(Base):
+    """GET: a foto (Manager, senão a do SGA convertida e guardada por 7 dias); ``?tam=p`` miniatura.
+    POST (campo ``foto``): envia pelo Manager. DELETE: apaga a do Manager (volta a do SGA, se houver)."""
+    LADOS = {'p': 200, 'g': 900}
+    VALIDADE_SGA = timedelta(days=7)
+
+    @staticmethod
+    def _jpeg(bruta: bytes, lado: int) -> bytes:
+        img = Image.open(io.BytesIO(bruta))
+        img = ImageOps.exif_transpose(img).convert('RGB')
+        img.thumbnail((lado, lado))
+        saida = io.BytesIO()
+        img.save(saida, 'JPEG', quality=82, optimize=True)
+        return saida.getvalue()
+
+    @staticmethod
+    def _resposta(arq):
+        resp = FileResponse(arq, content_type='image/jpeg')
+        resp['Cache-Control'] = 'private, max-age=86400'
+        resp['X-Content-Type-Options'] = 'nosniff'
+        return resp
+
+    def get(self, request, cod: int):
+        tam = 'p' if request.query_params.get('tam') == 'p' else 'g'
+        lado = self.LADOS[tam]
+        f = FotoEquipamento.objects.filter(equipamento=cod).first()
+        if f:
+            nome = f'cache/m{cod}_{int(f.enviada_em.timestamp())}_{tam}.jpg'
+            if not PRIVADO.exists(nome):
+                with f.foto.open('rb') as arq:
+                    PRIVADO.save(nome, ContentFile(self._jpeg(arq.read(), lado)))
+            return self._resposta(PRIVADO.open(nome, 'rb'))
+        nome = f'cache/s{cod}_{tam}.jpg'
+        try:
+            novo = not PRIVADO.exists(nome) or timezone.now() - PRIVADO.get_modified_time(nome) > self.VALIDADE_SGA
+        except OSError:
+            novo = True
+        if novo:
+            try:
+                bruta = erp.foto_sga(cod)
+            except erp.ErpIndisponivel:
+                bruta = None
+                if not PRIVADO.exists(nome):
+                    return Response({'detail': 'SGA indisponível.'}, status=503)
+            if bruta is None and not PRIVADO.exists(nome):
+                raise Http404
+            if bruta is not None:
+                try:
+                    jpeg = self._jpeg(bruta, lado)
+                except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+                    raise Http404
+                if PRIVADO.exists(nome):
+                    PRIVADO.delete(nome)
+                PRIVADO.save(nome, ContentFile(jpeg))
+        return self._resposta(PRIVADO.open(nome, 'rb'))
+
+    def post(self, request, cod: int):
+        from combustivel.serializers import FotoSegura
+        from rest_framework import serializers as drf
+        if not self._equipamento(cod):
+            return Response({'detail': 'Equipamento não encontrado.'}, status=404)
+        arq = request.FILES.get('foto')
+        if not arq:
+            return Response({'detail': 'Escolha uma foto.'}, status=400)
+        try:
+            jpeg = FotoSegura().to_internal_value(arq)     # JPEG novo, sem metadados (GPS some)
+        except drf.ValidationError as exc:
+            return Response({'detail': ' '.join(str(m) for m in exc.detail)}, status=400)
+        f = FotoEquipamento.objects.filter(equipamento=cod).first()
+        antiga = f.foto.name if f else None
+        if not f:
+            f = FotoEquipamento(equipamento=cod)
+        f.enviada_por = request.user
+        f.foto.save('foto.jpg', jpeg, save=False)
+        f.save()
+        if antiga and antiga != f.foto.name:
+            PRIVADO.delete(antiga)
+        _registrar(cod, 'Trocou a foto do equipamento', request.user)
+        return Response({'origem': 'manager', 'v': int(f.enviada_em.timestamp())}, status=201)
+
+    def delete(self, request, cod: int):
+        f = FotoEquipamento.objects.filter(equipamento=cod).first()
+        if not f:
+            return Response(status=404)
+        f.foto.delete(save=False)
+        f.delete()
+        _registrar(cod, 'Removeu a foto enviada pelo Manager', request.user)
+        return Response(_fotos({cod}).get(cod) or {'origem': None})
 
 
 class OrdemView(Base):

@@ -6,6 +6,7 @@ quando há OS ativa com "EQUIPAMENTO PARADO"/"RESTRIÇÕES" no SGA). As OS conti
 se guarda o vínculo (número da OS) com o problema do equipamento.
 """
 from django.conf import settings
+from django.core.files.storage import FileSystemStorage
 from django.db import models
 from django.utils import timezone
 
@@ -84,3 +85,21 @@ class ProblemaEquipamento(models.Model):
 
     class Meta:
         ordering = ['resolvido_em', '-identificado_em', '-id']
+
+
+# Fotos fora do /media público: só saem pela API, com login (17/12/2026).
+PRIVADO = FileSystemStorage(location=getattr(settings, 'MANUTENCAO_PESADA_PRIVADO',
+                                             settings.BASE_DIR / 'privado' / 'manutencao_pesada'))
+
+
+def _caminho_foto(instancia, nome):
+    return f'fotos/{instancia.equipamento}_{timezone.now():%Y%m%d%H%M%S}.jpg'
+
+
+class FotoEquipamento(models.Model):
+    """Foto enviada pelo Manager (17/12/2026): vale no lugar da foto do cadastro do SGA (EQPDESENHO)."""
+    equipamento = models.IntegerField(unique=True)
+    foto = models.ImageField(upload_to=_caminho_foto, storage=PRIVADO)
+    enviada_em = models.DateTimeField(auto_now=True)
+    enviada_por = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                    related_name='+')

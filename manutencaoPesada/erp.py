@@ -153,3 +153,18 @@ def leituras_diesel(dias: int = 60) -> list[dict]:
                 for a in Abastecimento.objects.filter(situacao=Abastecimento.INTERNO, abastecido_em__gte=inicio)
                 .values('equipamento', 'abastecido_em', 'horimetro', 'litros')]
     return sga + internos
+
+
+# ── Foto do cadastro do SGA (17/12/2026) ────────────────────────────────────────
+# EQUIPAMENTO.EQPDESENHO guarda um BMP sem compressão (até ~2 MB); em 12/2026, 23 dos 164 VEC tinham.
+# Só a chave na lista: ler o BLOB de todos levaria segundos.
+def com_foto_sga() -> set[int]:
+    def buscar():
+        return [int(r['cod']) for r in _rows(
+            f"SELECT EQPCOD cod FROM EQUIPAMENTO WHERE EQPNOME LIKE '{PREFIXO}%' AND DATALENGTH(EQPDESENHO) > 100")]
+    return set(_cacheado('pesada:com_foto_sga', 30 * 60, buscar))
+
+
+def foto_sga(cod: int) -> bytes | None:
+    linhas = _rows("SELECT EQPDESENHO foto FROM EQUIPAMENTO WHERE EQPCOD = :cod AND DATALENGTH(EQPDESENHO) > 100", cod=int(cod))
+    return bytes(linhas[0]['foto']) if linhas and linhas[0]['foto'] else None

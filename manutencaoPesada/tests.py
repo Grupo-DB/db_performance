@@ -50,6 +50,7 @@ class RegrasTests(TestCase):
 @patch('manutencaoPesada.erp.leituras_diesel', return_value=[])
 @patch('manutencaoPesada.erp.ultima_oficina', return_value={})
 @patch('manutencaoPesada.views._preventivas_por_equipamento', return_value={})
+@patch('manutencaoPesada.erp.com_foto_sga', return_value=set())
 class ApiTests(APITestCase):
     def setUp(self):
         self.editor = User.objects.create_user('editor', password='x')
@@ -175,6 +176,7 @@ class RegrasNovasTests(TestCase):
 @patch('manutencaoPesada.erp.leituras_diesel', return_value=[])
 @patch('manutencaoPesada.erp.ultima_oficina', return_value={10: '2026-12-01'})
 @patch('manutencaoPesada.views._preventivas_por_equipamento', return_value={})
+@patch('manutencaoPesada.erp.com_foto_sga', return_value=set())
 class ProblemasApiTests(APITestCase):
     def setUp(self):
         self.editor = User.objects.create_user('editor2', password='x')
@@ -206,3 +208,70 @@ class ProblemasApiTests(APITestCase):
         self.client.put(url + 'situacao/', {'situacao': 'OPERANDO'}, format='json')
         self.assertFalse(ProblemaEquipamento.objects.filter(equipamento=10, resolvido_em__isnull=True).exists())
         self.assertEqual(self.client.delete(url + f'problemas/{pid}/').status_code, 204)
+
+
+# ── 17/12/2026: foto do equipamento (SGA e Manager) ──
+import io  # noqa: E402
+import shutil  # noqa: E402
+import tempfile  # noqa: E402
+
+from django.core.files.uploadedfile import SimpleUploadedFile  # noqa: E402
+from PIL import Image  # noqa: E402
+
+from .models import PRIVADO, FotoEquipamento  # noqa: E402
+
+
+def _img(fmt='PNG', cor=(200, 30, 30), tam=(1200, 800)):
+    b = io.BytesIO()
+    Image.new('RGB', tam, cor).save(b, fmt)
+    return b.getvalue()
+
+
+@patch('manutencaoPesada.erp.equipamentos', return_value=EQPS)
+@patch('manutencaoPesada.erp.com_foto_sga', return_value={11})
+@patch('manutencaoPesada.erp.foto_sga', side_effect=lambda c: _img('BMP', tam=(800, 500)) if c == 11 else None)
+class FotoTests(APITestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        PRIVADO._location = self.tmp
+        for k in ('base_location', 'location'):
+            PRIVADO.__dict__.pop(k, None)
+        self.editor = User.objects.create_user('editor3', password='x')
+        self.editor.groups.add(Group.objects.get_or_create(name='ManutencaoPesada')[0])
+        self.leitor = User.objects.create_user('leitor3', password='x')
+        self.leitor.groups.add(Group.objects.get_or_create(name='ManutencaoPesadaMural')[0])
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _jpeg(self, r):
+        return Image.open(io.BytesIO(b''.join(r.streaming_content)))
+
+    def test_sga_manager_e_remover(self, *_):
+        self.client.force_authenticate(self.leitor)
+        r = self.client.get('/manutencaoPesada/equipamentos/11/foto/?tam=p')
+        self.assertEqual(r.status_code, 200)
+        img = self._jpeg(r)
+        self.assertEqual((img.format, max(img.size)), ('JPEG', 200))
+        self.assertEqual(self.client.get('/manutencaoPesada/equipamentos/10/foto/').status_code, 404)
+        # leitor não envia
+        up = SimpleUploadedFile('a.png', _img(), content_type='image/png')
+        self.assertEqual(self.client.post('/manutencaoPesada/equipamentos/10/foto/', {'foto': up}).status_code, 403)
+        self.client.force_authenticate(self.editor)
+        falsa = SimpleUploadedFile('a.jpg', b'<?php echo 1; ?>', content_type='image/jpeg')
+        self.assertEqual(self.client.post('/manutencaoPesada/equipamentos/11/foto/', {'foto': falsa}).status_code, 400)
+        up = SimpleUploadedFile('a.png', _img(cor=(0, 200, 0)), content_type='image/png')
+        r = self.client.post('/manutencaoPesada/equipamentos/11/foto/', {'foto': up})
+        self.assertEqual((r.status_code, r.data['origem']), (201, 'manager'))
+        img = self._jpeg(self.client.get('/manutencaoPesada/equipamentos/11/foto/'))
+        self.assertGreater(img.getpixel((10, 10))[1], 150)        # verde: a do Manager vence a do SGA
+        with patch('manutencaoPesada.erp.ativas_por_equipamento', return_value={}), \
+             patch('manutencaoPesada.erp.por_numeros', return_value={}), \
+             patch('manutencaoPesada.erp.leituras_diesel', return_value=[]), \
+             patch('manutencaoPesada.erp.ultima_oficina', return_value={}), \
+             patch('manutencaoPesada.views._preventivas_por_equipamento', return_value={}):
+            m = {e['cod']: e['foto'] for e in self.client.get('/manutencaoPesada/mural/').data['equipamentos']}
+        self.assertEqual((m[10], m[11]['origem']), (None, 'manager'))
+        r = self.client.delete('/manutencaoPesada/equipamentos/11/foto/')
+        self.assertEqual(r.data['origem'], 'sga')
+        self.assertFalse(FotoEquipamento.objects.exists())
