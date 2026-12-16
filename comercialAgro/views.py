@@ -1609,13 +1609,16 @@ class ProspeccaoView(APIView):
                     _guardar_imovel(geo.com_lavoura(im, mapa))
                 BuscaCarMunicipio.objects.update_or_create(municipio_ibge=ibge, defaults={'area_minima': minimo, 'total': len(imoveis)})
         elif mapa:  # mapa importado depois da busca: completa a lavoura que faltou
-            for o in ImovelCar.objects.filter(municipio_ibge=ibge, lavoura_ano__isnull=True, area_ha__gte=minimo):
+            for o in ImovelCar.objects.filter(municipio_ibge=ibge, lavoura_ano__isnull=True, area_ha__gte=minimo).order_by():
                 im = geo.com_lavoura({'area_ha': o.area_ha, 'geometria': o.geometria}, mapa)
                 if im.get('lavoura_pct') is not None:
                     o.lavoura_ha, o.lavoura_pct, o.lavoura_ano = im['lavoura_ha'], im['lavoura_pct'], im['lavoura_ano']
                     o.save(update_fields=['lavoura_ha', 'lavoura_pct', 'lavoura_ano'])
 
-        qs = list(ImovelCar.objects.filter(municipio_ibge=ibge, area_ha__gte=minimo).exclude(status='CA'))
+        # .order_by() vazio: o Meta.ordering (-area_ha) fazia o MySQL ordenar as linhas COM a geometria (JSON grande)
+        # e estourar o sort buffer em município de imóveis grandes (1038 "Out of sort memory", Cruz Alta, 16/12/2026).
+        # A ordem que vale é a de baixo, em Python.
+        qs = list(ImovelCar.objects.filter(municipio_ibge=ibge, area_ha__gte=minimo).exclude(status='CA').order_by())
         produtores = {p.car_codigo: p for p in Produtor.objects.filter(car_codigo__in=[o.codigo for o in qs])}
         recentes = set(Contato.objects.filter(produtor__in=produtores.values(),
                                               data_hora__gte=timezone.now() - timedelta(days=regras.SEM_CONTATO_DIAS))
