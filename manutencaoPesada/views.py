@@ -4,7 +4,7 @@ Mural da Manutenção Pesada (16/12/2026).
 Acesso: ver = Admin, Master, ManutencaoPesada, ManutencaoPesadaMural, ManutencaoPainel;
 editar (situação e vínculos) = Admin, Master, ManutencaoPesada. Grupos criados na migration 0002.
 """
-from datetime import date
+from datetime import date, timedelta
 
 from django.db import transaction
 from django.utils import timezone
@@ -13,11 +13,14 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import erp, regras
-from .models import OPERANDO, SITUACOES, HistoricoSituacao, SituacaoEquipamento, VinculoOS
+from .models import (GRAVIDADES, OPERANDO, SISTEMAS, SITUACOES, HistoricoSituacao, ProblemaEquipamento,
+                     SituacaoEquipamento, VinculoOS)
 
 GRUPOS_VER = ('Admin', 'Master', 'ManutencaoPesada', 'ManutencaoPesadaMural', 'ManutencaoPainel')
 GRUPOS_EDITAR = ('Admin', 'Master', 'ManutencaoPesada')
 NOMES = dict(SITUACOES)
+NOMES_GRAVIDADE = dict(GRAVIDADES)
+PESO_GRAVIDADE = {'CRITICO': 4, 'ALTO': 3, 'MEDIO': 2, 'BAIXO': 1}
 
 
 def _no_grupo(user, grupos) -> bool:
@@ -59,6 +62,49 @@ def _resumo_os(o: dict | None, numero: int) -> dict:
                                   'responsavel', 'dias', 'prioridade')}
 
 
+def _problema_dict(p: ProblemaEquipamento) -> dict:
+    return {'id': p.id, 'titulo': p.titulo, 'detalhe': p.detalhe, 'sistema': p.sistema, 'gravidade': p.gravidade,
+            'gravidade_nome': NOMES_GRAVIDADE.get(p.gravidade, p.gravidade), 'identificado_em': p.identificado_em,
+            'resolvido_em': p.resolvido_em, 'resolvido_por': _usuario(p.resolvido_por), 'criado_em': p.criado_em,
+            'criado_por': _usuario(p.criado_por)}
+
+
+def _seguro(func, padrao):
+    """Dado de apoio (horímetro, preventiva, oficina) não derruba a tela se o SGA falhar."""
+    try:
+        return func()
+    except erp.ErpIndisponivel:
+        return padrao
+
+
+def _horimetros() -> dict[int, dict]:
+    from combustivel.lubrificacao import horimetros
+    return horimetros(erp.leituras_diesel(60))
+
+
+def _preventivas_por_equipamento(codigos: set[int]) -> dict[int, list[dict]]:
+    from manutencaoOS import erp as os_erp
+    por: dict[int, list[dict]] = {}
+    for i in os_erp.pendentes_preventivas()['itens']:
+        if i['equipamento'] in codigos:
+            por.setdefault(i['equipamento'], []).append(
+                {k: i[k] for k in ('plano', 'plano_nome', 'por', 'periodo', 'resta', 'vencida', 'proxima_data',
+                                   'atraso_dias', 'ultima_em', 'ultima_os', 'os_ativa')})
+    for lst in por.values():
+        lst.sort(key=lambda p: (not p['vencida'], p['resta'] if p['por'] == 'horas' else 1e9))
+    return por
+
+
+def _proxima(planos: list[dict]) -> dict | None:
+    """A preventiva mais próxima por horas (a que o painel mostra)."""
+    horas = [p for p in planos if p['por'] == 'horas']
+    return horas[0] if horas else (planos[0] if planos else None)
+
+
+def _dias_desde(iso: str | None) -> int | None:
+    return (date.today() - date.fromisoformat(iso[:10])).days if iso else None
+
+
 class Base(APIView):
     permission_classes = [PodeVer]
 
@@ -82,6 +128,12 @@ class MuralView(Base):
             vinculos.setdefault(v.equipamento, []).append(v.os)
         ativas = erp.ativas_por_equipamento(codigos)
         resumo_os = erp.por_numeros([n for lst in vinculos.values() for n in lst])
+        problemas: dict[int, list[ProblemaEquipamento]] = {}
+        for p in ProblemaEquipamento.objects.filter(equipamento__in=codigos, resolvido_em__isnull=True):
+            problemas.setdefault(p.equipamento, []).append(p)
+        horimetros = _seguro(_horimetros, {})
+        oficina = _seguro(lambda: erp.ultima_oficina(codigos), {})
+        preventivas = _seguro(lambda: _preventivas_por_equipamento(codigos), {})
 
         out, contagem = [], {k: 0 for k, _ in SITUACOES}
         for e in equipamentos:
@@ -97,6 +149,12 @@ class MuralView(Base):
                 'vinculadas': vinc,
                 'vinculadas_resolvidas': sit['situacao'] != OPERANDO and regras.vinculadas_resolvidas(vinc),
                 'sugestao': regras.sugestao_relevante(regras.sugestao(ats), sit['situacao']),
+                'problemas_abertos': [{'titulo': p.titulo, 'gravidade': p.gravidade, 'sistema': p.sistema}
+                                      for p in sorted(problemas.get(e['cod'], []), key=lambda p: -PESO_GRAVIDADE[p.gravidade])],
+                'horimetro': (horimetros.get(e['cod']) or {}).get('horimetro'),
+                'ultima_oficina': oficina.get(e['cod']),
+                'dias_sem_oficina': _dias_desde(oficina.get(e['cod'])),
+                'proxima_preventiva': _proxima(preventivas.get(e['cod'], [])),
             })
         return Response({'equipamentos': out, 'resumo': contagem, 'total': len(out),
                          'pode_editar': _no_grupo(request.user, GRUPOS_EDITAR), 'gerado_em': timezone.now()})
@@ -120,8 +178,26 @@ class EquipamentoView(Base):
                       'usuario': _usuario(h.usuario)}
                      for h in HistoricoSituacao.objects.filter(equipamento=cod).select_related('usuario')[:40]]
         sit = _situacao_dict(s)
+        hoje = date.today()
+        leituras = _seguro(lambda: erp.leituras_diesel(60), [])
+        from combustivel.lubrificacao import horimetros
+        hr = horimetros([l for l in leituras if l.get('equipamento') == cod]).get(cod)
+        agora = timezone.now()
+        hist_disp = list(HistoricoSituacao.objects.filter(equipamento=cod, em__gte=agora - timedelta(days=400))
+                         .values_list('em', 'situacao'))
+        oficina = _seguro(lambda: erp.ultima_oficina({cod}), {}).get(cod)
+        problemas = ProblemaEquipamento.objects.filter(equipamento=cod).select_related('criado_por', 'resolvido_por')
+        problemas = [p for p in problemas if not p.resolvido_em or p.resolvido_em >= agora - timedelta(days=90)]
         return Response({
             **e, **sit,
+            'problemas': [_problema_dict(p) for p in problemas],
+            'compras': _seguro(lambda: erp.compras(cod), None),
+            'diesel': regras.diesel(leituras, cod, hoje) if leituras else None,
+            'horimetro': hr,
+            'preventivas': _seguro(lambda: _preventivas_por_equipamento({cod}), {}).get(cod, []),
+            'ultima_oficina': oficina,
+            'dias_sem_oficina': _dias_desde(oficina),
+            'disponibilidade': regras.disponibilidade(hist_disp, agora),
             'vinculadas': vinculadas,
             'vinculadas_resolvidas': sit['situacao'] != OPERANDO and regras.vinculadas_resolvidas(vinculadas),
             'ativas': [{**_resumo_os(o, o['os']), 'vinculada': o['os'] in ligadas} for o in ativas],
@@ -141,8 +217,9 @@ class SituacaoView(Base):
         if situacao not in NOMES:
             return Response({'detail': 'Situação inválida.'}, status=400)
         problema = str(request.data.get('problema') or '').strip()
-        if situacao != OPERANDO and not problema:
-            return Response({'detail': 'Descreva o problema do equipamento.'}, status=400)
+        abertos = ProblemaEquipamento.objects.filter(equipamento=cod, resolvido_em__isnull=True)
+        if situacao != OPERANDO and not problema and not abertos.exists():
+            return Response({'detail': 'Registre ao menos um problema do equipamento.'}, status=400)
         prev = request.data.get('previsao_retorno') or None
         try:
             prev = date.fromisoformat(str(prev)[:10]) if prev else None
@@ -160,6 +237,11 @@ class SituacaoView(Base):
             s.atualizado_por = request.user
             s.save()
             evento = (f'Passou para {NOMES[situacao]}' if mudou else 'Atualizou o problema/previsão')
+            if situacao == OPERANDO:
+                # Liberado para operar: o que estava aberto foi resolvido.
+                n = abertos.update(resolvido_em=timezone.now(), resolvido_por=request.user)
+                if n:
+                    evento += f' ({n} problema{"s" if n > 1 else ""} dado{"s" if n > 1 else ""} como resolvido{"s" if n > 1 else ""})'
             HistoricoSituacao.objects.create(equipamento=cod, situacao=situacao, problema=problema,
                                              previsao_retorno=prev, evento=evento, usuario=request.user)
         return Response(_situacao_dict(s))
@@ -202,6 +284,86 @@ class VinculoView(Base):
                                          problema=s.problema if s else '', evento=f'Desvinculou a OS {v.os}',
                                          usuario=request.user)
         v.delete()
+        return Response(status=204)
+
+
+def _ler_problema(dados, parcial=False) -> tuple[dict, str | None]:
+    out = {}
+    if 'titulo' in dados or not parcial:
+        titulo = str(dados.get('titulo') or '').strip()[:160]
+        if not titulo:
+            return {}, 'Informe o problema (título curto).'
+        out['titulo'] = titulo
+    if 'detalhe' in dados:
+        out['detalhe'] = str(dados.get('detalhe') or '').strip()[:4000]
+    if 'sistema' in dados:
+        out['sistema'] = str(dados.get('sistema') or '').strip()[:40]
+    if 'gravidade' in dados or not parcial:
+        g = str(dados.get('gravidade') or 'MEDIO').upper()
+        if g not in NOMES_GRAVIDADE:
+            return {}, 'Gravidade inválida.'
+        out['gravidade'] = g
+    if dados.get('identificado_em'):
+        try:
+            out['identificado_em'] = date.fromisoformat(str(dados['identificado_em'])[:10])
+        except ValueError:
+            return {}, 'Data inválida.'
+    return out, None
+
+
+def _registrar(cod: int, evento: str, user):
+    s = SituacaoEquipamento.objects.filter(equipamento=cod).first()
+    HistoricoSituacao.objects.create(equipamento=cod, situacao=s.situacao if s else OPERANDO,
+                                     problema=s.problema if s else '', evento=evento[:200], usuario=user)
+
+
+class ProblemasView(Base):
+    def get(self, request, cod: int):
+        return Response({'sistemas': SISTEMAS, 'gravidades': [{'valor': k, 'nome': v} for k, v in GRAVIDADES]})
+
+    def post(self, request, cod: int):
+        e = self._equipamento(cod)
+        if not e:
+            return Response({'detail': 'Equipamento não encontrado.'}, status=404)
+        dados, erro = _ler_problema(request.data)
+        if erro:
+            return Response({'detail': erro}, status=400)
+        p = ProblemaEquipamento.objects.create(equipamento=cod, criado_por=request.user, **dados)
+        _registrar(cod, f'Problema: {p.titulo} ({NOMES_GRAVIDADE[p.gravidade]})', request.user)
+        return Response(_problema_dict(p), status=201)
+
+
+class ProblemaView(Base):
+    def patch(self, request, cod: int, pid: int):
+        p = ProblemaEquipamento.objects.filter(equipamento=cod, id=pid).first()
+        if not p:
+            return Response(status=404)
+        acao = request.data.get('acao')
+        if acao == 'resolver':
+            if not p.resolvido_em:
+                p.resolvido_em, p.resolvido_por = timezone.now(), request.user
+                p.save(update_fields=['resolvido_em', 'resolvido_por'])
+                _registrar(cod, f'Resolvido: {p.titulo}', request.user)
+        elif acao == 'reabrir':
+            if p.resolvido_em:
+                p.resolvido_em, p.resolvido_por = None, None
+                p.save(update_fields=['resolvido_em', 'resolvido_por'])
+                _registrar(cod, f'Reaberto: {p.titulo}', request.user)
+        else:
+            dados, erro = _ler_problema(request.data, parcial=True)
+            if erro:
+                return Response({'detail': erro}, status=400)
+            for k, v in dados.items():
+                setattr(p, k, v)
+            p.save()
+        return Response(_problema_dict(p))
+
+    def delete(self, request, cod: int, pid: int):
+        p = ProblemaEquipamento.objects.filter(equipamento=cod, id=pid).first()
+        if not p:
+            return Response(status=404)
+        _registrar(cod, f'Apagou o problema: {p.titulo}', request.user)
+        p.delete()
         return Response(status=204)
 
 

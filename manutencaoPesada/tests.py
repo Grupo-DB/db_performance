@@ -46,6 +46,10 @@ class RegrasTests(TestCase):
 @patch('manutencaoPesada.erp.ativas_por_equipamento', return_value={10: [_os(500, desc='EQUIPAMENTO PARADO')]})
 @patch('manutencaoPesada.erp.por_numeros', side_effect=lambda nums: {n: _os(n, sit=4 if n == 900 else 2) for n in nums})
 @patch('manutencaoPesada.erp.recentes', return_value=[_os(400, sit=4)])
+@patch('manutencaoPesada.erp.compras', return_value=[])
+@patch('manutencaoPesada.erp.leituras_diesel', return_value=[])
+@patch('manutencaoPesada.erp.ultima_oficina', return_value={})
+@patch('manutencaoPesada.views._preventivas_por_equipamento', return_value={})
 class ApiTests(APITestCase):
     def setUp(self):
         self.editor = User.objects.create_user('editor', password='x')
@@ -112,3 +116,93 @@ class ApiTests(APITestCase):
     def test_equipamento_inexistente(self, *_):
         self.client.force_authenticate(self.editor)
         self.assertEqual(self.client.get('/manutencaoPesada/equipamentos/999/').status_code, 404)
+
+
+# ── 17/12/2026: problemas com gravidade, compras, diesel, disponibilidade ──
+from datetime import date, datetime, timedelta  # noqa: E402
+
+from django.utils import timezone  # noqa: E402
+
+from .models import ProblemaEquipamento  # noqa: E402
+
+
+class RegrasNovasTests(TestCase):
+    def test_compras_etapas(self):
+        hoje = date(2026, 12, 17)
+        base = {'req': 1, 'item': 5, 'ps': 'P', 'nome': 'KIT PINÇA', 'quant': 1, 'os': 33, 'prioridade': 0,
+                'data_req': datetime(2026, 12, 10), 'aprov': 1, 'quant_ordem': 1, 'quant_cancelada': 0, 'quant_recebida': 0}
+        linhas = [
+            {**base, 'sit': 0, 'ordem': None},
+            {**base, 'req': 2, 'sit': 1, 'ordem': None},
+            {**base, 'req': 3, 'sit': 2, 'ordem': 900, 'aprov': 0},
+            {**base, 'req': 4, 'sit': 2, 'ordem': 901, 'previsao': datetime(2026, 12, 12)},
+            {**base, 'req': 5, 'sit': 2, 'ordem': 902, 'previsao': datetime(2026, 12, 20)},
+            {**base, 'req': 6, 'sit': 3, 'ordem': 903, 'quant_recebida': 1},
+            {**base, 'req': 7, 'sit': 3, 'ordem': 904, 'quant_recebida': 1, 'data_req': datetime(2026, 10, 1)},  # velho
+            {**base, 'req': 8, 'sit': 2, 'ordem': None},                              # sem ordem ativa
+            {**base, 'req': 9, 'sit': 2, 'ordem': 905, 'quant_cancelada': 1},         # cancelado na ordem
+        ]
+        c = {x['requisicao']: x['etapa'] for x in regras.compras(linhas, hoje)}
+        self.assertEqual(c, {1: 'requisicao', 2: 'coleta', 3: 'aprovacao', 4: 'atrasada', 5: 'ordem', 6: 'recebido'})
+        self.assertEqual(regras.compras(linhas, hoje)[0]['etapa'], 'atrasada')
+
+    def test_diesel_litros_hora(self):
+        hoje = date(2026, 12, 17)
+        ls = [{'equipamento': 1, 'data': f'2026-12-{d:02d}T08:00:00', 'horimetro': 1000 + (d - 10) * 10, 'litros': 150}
+              for d in range(10, 17)]
+        ls.append({'equipamento': 1, 'data': '2026-12-16T15:00:00', 'horimetro': None, 'litros': 50})  # comboio sem horímetro
+        ls.append({'equipamento': 2, 'data': '2026-12-16T15:00:00', 'horimetro': 5, 'litros': 999})
+        d = regras.diesel(ls, 1, hoje)
+        self.assertEqual(d['horas'], 60.0)
+        self.assertEqual(d['litros_hora'], 15.0)          # 6 × 150 ÷ 60 h
+        self.assertEqual(d['barras'][-2], {'dia': '2026-12-16', 'litros': 200.0})
+        self.assertEqual(len(d['barras']), 14)
+
+    def test_disponibilidade(self):
+        agora = timezone.now()
+        h = [(agora - timedelta(days=40), 'OPERANDO'), (agora - timedelta(days=3), 'PARADO')]
+        d = regras.disponibilidade(h, agora)
+        self.assertEqual(d['horas_parado'], 72.0)
+        self.assertEqual(d['percentual'], 90.0)
+        self.assertEqual(regras.disponibilidade([], agora)['percentual'], 100.0)
+
+
+@patch('manutencaoPesada.erp.equipamentos', return_value=EQPS)
+@patch('manutencaoPesada.erp.ativas_por_equipamento', return_value={})
+@patch('manutencaoPesada.erp.por_numeros', return_value={})
+@patch('manutencaoPesada.erp.recentes', return_value=[])
+@patch('manutencaoPesada.erp.compras', return_value=[])
+@patch('manutencaoPesada.erp.leituras_diesel', return_value=[])
+@patch('manutencaoPesada.erp.ultima_oficina', return_value={10: '2026-12-01'})
+@patch('manutencaoPesada.views._preventivas_por_equipamento', return_value={})
+class ProblemasApiTests(APITestCase):
+    def setUp(self):
+        self.editor = User.objects.create_user('editor2', password='x')
+        self.editor.groups.add(Group.objects.get_or_create(name='ManutencaoPesada')[0])
+        self.client.force_authenticate(self.editor)
+
+    def test_fluxo_problemas(self, *_):
+        url = '/manutencaoPesada/equipamentos/10/'
+        r = self.client.put(url + 'situacao/', {'situacao': 'PARADO', 'problema': ''}, format='json')
+        self.assertEqual(r.status_code, 400)                       # sem problema nenhum
+        self.assertEqual(self.client.post(url + 'problemas/', {'titulo': ''}, format='json').status_code, 400)
+        r = self.client.post(url + 'problemas/', {'titulo': 'Sem freio de serviço', 'sistema': 'Freios',
+                                                  'gravidade': 'CRITICO'}, format='json')
+        self.assertEqual(r.status_code, 201)
+        pid = r.data['id']
+        self.client.post(url + 'problemas/', {'titulo': 'Retarder esquentando', 'gravidade': 'ALTO'}, format='json')
+        r = self.client.put(url + 'situacao/', {'situacao': 'PARADO', 'problema': ''}, format='json')
+        self.assertEqual(r.status_code, 200)                       # agora pode: há problema aberto
+        m = self.client.get('/manutencaoPesada/mural/').data
+        e10 = next(e for e in m['equipamentos'] if e['cod'] == 10)
+        self.assertEqual([p['gravidade'] for p in e10['problemas_abertos']], ['CRITICO', 'ALTO'])
+        self.assertEqual(e10['ultima_oficina'], '2026-12-01')
+        r = self.client.patch(url + f'problemas/{pid}/', {'acao': 'resolver'}, format='json')
+        self.assertIsNotNone(r.data['resolvido_em'])
+        d = self.client.get(url).data
+        self.assertEqual(len(d['problemas']), 2)
+        self.assertEqual(d['disponibilidade']['dias'], 30)
+        # liberar resolve o que sobrou
+        self.client.put(url + 'situacao/', {'situacao': 'OPERANDO'}, format='json')
+        self.assertFalse(ProblemaEquipamento.objects.filter(equipamento=10, resolvido_em__isnull=True).exists())
+        self.assertEqual(self.client.delete(url + f'problemas/{pid}/').status_code, 204)

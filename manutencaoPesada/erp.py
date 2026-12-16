@@ -1,5 +1,5 @@
 """Leitura do SGA para o mural (só leitura; reaproveita manutencaoOS.erp)."""
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from manutencaoOS import erp as os_erp
 from manutencaoOS.erp import ErpIndisponivel, _cacheado, _rows, _txt, tag  # noqa: F401
@@ -56,3 +56,100 @@ def recentes(equipamento: int, dias: int = 180) -> list[dict]:
 
 def detalhe_os(numero: int):
     return os_erp.detalhe(numero)
+
+
+# ── Última passagem pela oficina (17/12/2026) ───────────────────────────────────
+# Classes que não são oficina: 5 lubrificação industrial, 35 abastecimento (só MDO do comboio).
+CLASSES_FORA_OFICINA = (5, 35)
+
+
+def ultima_oficina(codigos: set[int]) -> dict[int, str]:
+    """Data (ISO) da OS encerrada mais recente de cada equipamento, no último ano. Busca sempre
+    todos os VEC (um cache só para o mural e o detalhe) e devolve os pedidos."""
+    nums = sorted({e['cod'] for e in equipamentos()})
+    if not nums:
+        return {}
+
+    def buscar():
+        desde = date.today() - timedelta(days=365)
+        linhas = _rows(f"""
+            SELECT e.EMANEQP eqp, MAX(m.MANDTENCER) fim
+            FROM MANUTENCAO m JOIN EQUIPAMENTOMANUTENCAO e ON e.EMANMAN = m.MANCOD
+            WHERE m.MANSIT = 4 AND m.MANDTENCER >= :desde AND m.MANCMAN NOT IN ({','.join(map(str, CLASSES_FORA_OFICINA))})
+              AND e.EMANEQP IN ({','.join(map(str, nums))})
+            GROUP BY e.EMANEQP""", desde=desde)
+        return {int(r['eqp']): r['fim'].date().isoformat() for r in linhas if r['fim'] and r['fim'].year > 1900}
+    todos = _cacheado('pesada:ultima_oficina', 30 * 60, buscar)
+    return {c: d for c, d in todos.items() if c in codigos}
+
+
+# ── Compras do equipamento (17/12/2026) ─────────────────────────────────────────
+# ITEMPENDENCIACOMPRA guarda o equipamento (IPCOMEQP) e a OS (IPCOMMAN) da requisição. Regras de
+# situação iguais às dos Itens Críticos (catalogos/almoxarifado.py): item 0 pendente, 1 coleta,
+# 2 ordem, 3 comprado/recebido; ordem = PROCESSOCOMPRA PCOSIT 1/4, reprovada (PCOSITAPROV 2) não vale
+# e item desclassificado (IPCOPCOOC ≠ 0 e ≠ o processo) também não. Produto e serviço entram.
+_SQL_COMPRAS = """
+    SELECT I.IPCOMCOD ipcom, I.IPCOMITEM item, PC.PCOMPRODSERV ps, PC.PCOMCOD req, PC.PCOMDATA data_req,
+           I.IPCOMQUANT quant, I.IPCOMSIT sit, I.IPCOMEQP eqp, I.IPCOMMAN os, PC.PCOMPRIORIDADE prioridade,
+           COALESCE(E.ESTQNOME, S.SERVNOME, '') nome, COALESCE(FR.FUNNOME, '') requisitante,
+           O.PCOCOD ordem, O.PCODATAORDEM data_ordem, O.PCOSITAPROV aprov, COALESCE(O.FORNOME, '') fornecedor,
+           O.IPCOQUANT quant_ordem, O.IPCOQUANTFAT quant_recebida, O.IPCOQUANTCANC quant_cancelada,
+           CASE WHEN COALESCE(NULLIF(I.IPCOMPRAZO, 0), NULLIF(O.IPCOPRENT, 0), NULLIF(O.PCOPRENT, 0)) IS NOT NULL
+                THEN DATEADD(day, COALESCE(NULLIF(I.IPCOMPRAZO, 0), NULLIF(O.IPCOPRENT, 0), NULLIF(O.PCOPRENT, 0)),
+                             CASE WHEN I.IPCOMDATA > '19000101' THEN I.IPCOMDATA ELSE O.PCODATAPED END) END previsao
+    FROM ITEMPENDENCIACOMPRA I
+    JOIN PENDENCIACOMPRA PC ON PC.PCOMCOD = I.IPCOMPCOM
+    LEFT JOIN ESTOQUE E ON E.ESTQCOD = I.IPCOMITEM AND PC.PCOMPRODSERV = 'P'
+    LEFT JOIN SERVICO S ON S.SERVCOD = I.IPCOMITEM AND PC.PCOMPRODSERV = 'S'
+    LEFT JOIN FUNCIONARIO FR ON FR.FUNCOD = COALESCE(NULLIF(I.IPCOMFUNREQ, 0), PC.PCOMFUNREQ)
+    OUTER APPLY (
+        SELECT TOP 1 P.PCOCOD, P.PCODATAORDEM, P.PCOSITAPROV, F.FORNOME, P.PCODATAPED, P.PCOPRENT,
+               IP.IPCOQUANT, IP.IPCOQUANTFAT, IP.IPCOQUANTCANC, IP.IPCOPRENT
+        FROM ITEMPROCESSOCOMPRA IP
+        JOIN PROCESSOCOMPRA P ON P.PCOCOD = IP.IPCOPCO
+        LEFT JOIN FORNECEDOR F ON F.FORCOD = P.PCOFOR
+        WHERE IP.IPCOIPCOM = I.IPCOMCOD AND P.PCOSIT IN (1, 4) AND P.PCOSITAPROV <> 2
+          AND (IP.IPCOPCOOC = 0 OR IP.IPCOPCOOC = IP.IPCOPCO)
+        ORDER BY P.PCODATAORDEM DESC
+    ) O
+    WHERE I.IPCOMEQP = :eqp AND PC.PCOMDATA >= :desde AND I.IPCOMSIT IN (0, 1, 2, 3) AND PC.PCOMSIT IN (0, 1, 3)
+      -- combustível comprado para o veículo não é peça da manutenção
+      AND NOT (PC.PCOMPRODSERV = 'P' AND (I.IPCOMITEM IN ({combustiveis}) OR E.ESTQNOME LIKE 'GASOLINA%' OR E.ESTQNOME LIKE 'ETANOL%'))
+    ORDER BY PC.PCOMDATA DESC, I.IPCOMCOD
+"""
+
+
+def compras(equipamento: int, dias: int = 120) -> list[dict]:
+    """Itens de requisição feitos para o equipamento (IPCOMEQP) e em que pé está a compra.
+    Pela OS (IPCOMMAN) não: há OS "guarda-chuva" (33229) com centenas de itens de outros veículos,
+    e o OR derrubava a consulta para 33 s."""
+    from combustivel.erp import ITENS
+
+    from . import regras
+
+    def buscar():
+        sql = _SQL_COMPRAS.format(combustiveis=','.join(str(int(i)) for i in ITENS))
+        return _rows(sql, eqp=int(equipamento), desde=date.today() - timedelta(days=dias))
+    return regras.compras(_cacheado(f'pesada:compras:{equipamento}', 3 * 60, buscar), date.today())
+
+
+# ── Diesel e horímetro (17/12/2026) ─────────────────────────────────────────────
+def leituras_diesel(dias: int = 60) -> list[dict]:
+    """Abastecimentos com horímetro: os da integração do SGA (bomba e Manager) + as entregas do
+    comboio, que ficam só no Manager (situação INTERNO; no SGA a baixa é no carregamento do comboio)."""
+    from django.utils import timezone
+
+    from combustivel import erp as comb_erp
+    from combustivel.models import Abastecimento
+    hoje = date.today()
+    desde = hoje - timedelta(days=dias)
+    try:
+        sga = comb_erp.leituras(desde, hoje)
+    except comb_erp.ErpIndisponivel as exc:
+        raise ErpIndisponivel(str(exc)) from exc
+    inicio = timezone.make_aware(datetime.combine(desde, datetime.min.time()))
+    internos = [{'equipamento': a['equipamento'], 'data': timezone.localtime(a['abastecido_em']).replace(tzinfo=None).isoformat(),
+                 'horimetro': float(a['horimetro']) if a['horimetro'] is not None else None, 'litros': float(a['litros'])}
+                for a in Abastecimento.objects.filter(situacao=Abastecimento.INTERNO, abastecido_em__gte=inicio)
+                .values('equipamento', 'abastecido_em', 'horimetro', 'litros')]
+    return sga + internos

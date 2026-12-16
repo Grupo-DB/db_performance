@@ -59,3 +59,28 @@ class HistoricoSituacao(models.Model):
 
     class Meta:
         ordering = ['-em', '-id']
+
+
+CRITICO, ALTO, MEDIO, BAIXO = 'CRITICO', 'ALTO', 'MEDIO', 'BAIXO'
+GRAVIDADES = [(CRITICO, 'Crítico'), (ALTO, 'Alto'), (MEDIO, 'Médio'), (BAIXO, 'Baixo')]
+SISTEMAS = ['Motor', 'Transmissão', 'Freios', 'Hidráulico', 'Arrefecimento', 'Elétrico', 'Pneus', 'Material rodante',
+            'Estrutura', 'Cabine', 'Implemento', 'Outro']
+
+
+class ProblemaEquipamento(models.Model):
+    """Problema identificado no equipamento (17/12/2026): vários por equipamento, cada um com gravidade e sistema."""
+    equipamento = models.IntegerField(db_index=True)
+    titulo = models.CharField(max_length=160)
+    detalhe = models.TextField(blank=True, default='')
+    sistema = models.CharField(max_length=40, blank=True, default='')
+    gravidade = models.CharField(max_length=8, choices=GRAVIDADES, default=MEDIO)
+    identificado_em = models.DateField(default=timezone.localdate)
+    resolvido_em = models.DateTimeField(null=True, blank=True)
+    resolvido_por = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                      related_name='+')
+    criado_em = models.DateTimeField(auto_now_add=True)
+    criado_por = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name='+')
+
+    class Meta:
+        ordering = ['resolvido_em', '-identificado_em', '-id']
