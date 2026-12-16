@@ -468,7 +468,8 @@ class CotacaoViewSet(viewsets.ModelViewSet):
             pendencia = 'Prospect sem cadastro no SGA: o pedido só sai após análise de crédito.'
         agora = timezone.now()
         # 15/12/2026: a bonificação baixa o preço efetivo (preço − bonificação): é ele que passa pela regra.
-        liquido = ser.validated_data['preco'] - (ser.validated_data.get('bonificacao') or 0)
+        liquido = regras.preco_liquido(ser.validated_data['preco'], ser.validated_data.get('bonificacao'),
+                                       ser.validated_data.get('bonificacao_tipo') or 'MAIS')
         direto = not regras.precisa_aprovacao(liquido, ser.validated_data['prazo_dias'], padrao)
         c = ser.save(vendedor=vendedor_de(request.user), autor=request.user, produto_nome=itens[prod]['descricao'],
                      unidade=itens[prod]['unidade'], preco_padrao=padrao, pendencia_credito=pendencia,

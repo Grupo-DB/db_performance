@@ -86,6 +86,30 @@ def precisa_aprovacao(preco, prazo_dias: int, padrao) -> bool:
 MAX_PARCELAS = 12
 
 
+# 16/12/2026: bonificação como na planilha "Cálculo (Bonificação)" do Lucas. b = R$/t, P = preço de venda,
+# Q = volume pago. A nota sai no preço cheio P com mais volume:
+#   MAIS (+ bonificação):  bonificado = Q·b ÷ (P − b)   → efetivo P − b (a parte bonificada também "rende")
+#   COMPLEMENTO:           bonificado = Q·b ÷ P         → efetivo Q·P ÷ (Q + bonificado) = P² ÷ (P + b)
+BONIF_TIPOS = ('MAIS', 'COMPLEMENTO')
+
+
+def preco_liquido(preco, bonif, tipo: str = 'MAIS') -> Decimal:
+    preco, bonif = Decimal(str(preco or 0)), Decimal(str(bonif or 0))
+    if not bonif or preco <= 0:
+        return preco
+    if tipo == 'COMPLEMENTO':
+        return (preco * preco / (preco + bonif)).quantize(Decimal('0.01'))
+    return preco - bonif
+
+
+def volume_bonificado(volume, preco, bonif, tipo: str = 'MAIS') -> Decimal:
+    volume, preco, bonif = Decimal(str(volume or 0)), Decimal(str(preco or 0)), Decimal(str(bonif or 0))
+    base = preco if tipo == 'COMPLEMENTO' else preco - bonif
+    if not bonif or base <= 0:
+        return Decimal('0')
+    return (volume * bonif / base).quantize(Decimal('0.01'))
+
+
 def prazo_medio(parcelas: list[date], hoje: date) -> int:
     """Parcelas iguais: prazo médio em dias (arredondado), para o equivalente à vista."""
     return round(sum(max(0, (d - hoje).days) for d in parcelas) / len(parcelas)) if parcelas else 0

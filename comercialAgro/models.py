@@ -114,6 +114,10 @@ class Produtor(models.Model):
 
     # Perfil do produtor
     area_ha = models.DecimalField(max_digits=10, decimal_places=1, null=True, blank=True)
+    # 16/12/2026 (pedido do Lucas): área irrigada por pivô, área arrendada e se produz sementes.
+    area_pivo_ha = models.DecimalField(max_digits=10, decimal_places=1, null=True, blank=True)
+    area_arrendada_ha = models.DecimalField(max_digits=10, decimal_places=1, null=True, blank=True)
+    sementeira = models.BooleanField(null=True, blank=True, help_text='Fazenda sementeira (produtora de sementes)')
     culturas = models.JSONField(default=list, blank=True)
     ciclo_anos = models.PositiveSmallIntegerField(null=True, blank=True, help_text='Aplica calcário a cada N anos; 0 = não aplica')
     ultima_aplicacao = models.PositiveSmallIntegerField(null=True, blank=True)
@@ -222,6 +226,9 @@ class Cotacao(models.Model):
     # 15/12/2026: bonificação em R$/t. A nota sai no preço cheio com mais quantidade: o cliente paga
     # volume × preço e leva volume × preço ÷ (preço − bonificação), como se o preço fosse preço − bonificação.
     bonificacao = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    # 16/12/2026: conta da bonificação (planilha do Lucas): MAIS = Q·b ÷ (P − b); COMPLEMENTO = Q·b ÷ P.
+    bonificacao_tipo = models.CharField(max_length=12, choices=[('MAIS', '+ Bonificação'), ('COMPLEMENTO', 'Complemento')],
+                                        default='MAIS')
     calagem = models.JSONField(default=dict, blank=True)
     pendencia_credito = models.CharField(max_length=200, blank=True, default='')
 
@@ -266,17 +273,13 @@ class Cotacao(models.Model):
 
     @property
     def preco_liquido(self) -> Decimal:
-        """Preço efetivo por tonelada entregue: o final menos a bonificação (é o que vale na aprovação e na margem)."""
-        return self.preco_final - (self.bonificacao or 0)
+        """Preço efetivo por tonelada entregue (é o que vale na aprovação e na margem): ver regras.preco_liquido."""
+        return regras.preco_liquido(self.preco_final, self.bonificacao, self.bonificacao_tipo)
 
     @property
     def volume_bonificado(self) -> Decimal:
         """Toneladas a mais na nota por causa da bonificação."""
-        b = self.bonificacao or 0
-        liq = self.preco_liquido
-        if not b or liq <= 0:
-            return Decimal('0')
-        return (self.volume_t * b / liq).quantize(Decimal('0.01'))
+        return regras.volume_bonificado(self.volume_t, self.preco_final, self.bonificacao, self.bonificacao_tipo)
 
     @property
     def volume_nota(self) -> Decimal:

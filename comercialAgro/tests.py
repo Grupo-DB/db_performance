@@ -189,6 +189,12 @@ class FluxoTests(TestCase):
         self.assertEqual((r.data['status'], r.data['preco_liquido'], r.data['volume_bonificado'], r.data['volume_nota']),
                          ('AGUARDANDO', '87.00', '4.89', '89.89'))
         self.assertEqual(r.data['calagem'], calc)
+        # 16/12/2026: complemento (planilha do Lucas) = 85 × 5 ÷ 92 = 4,62 t; efetivo 92² ÷ 97 = 87,26.
+        r = v.post('/comercialAgro/cotacoes/', {**base, 'bonificacao': '5', 'bonificacao_tipo': 'COMPLEMENTO'}, format='json')
+        self.assertEqual((r.data['bonificacao_tipo'], r.data['volume_bonificado'], r.data['preco_liquido']), ('COMPLEMENTO', '4.62', '87.26'))
+        self.assertEqual(v.post('/comercialAgro/cotacoes/', {**base, 'bonificacao': '5', 'bonificacao_tipo': 'X'}, format='json').status_code, 400)
+        r = v.patch(f'/comercialAgro/produtores/{p.id}/', {'area_pivo_ha': '120.5', 'area_arrendada_ha': '300', 'sementeira': True}, format='json')
+        self.assertEqual((r.status_code, r.data['area_pivo_ha'], r.data['area_arrendada_ha'], r.data['sementeira']), (200, '120.5', '300.0', True))
         r = v.post('/comercialAgro/cotacoes/', base, format='json')
         self.assertEqual((r.data['bonificacao'], r.data['volume_bonificado'], r.data['preco_liquido']), ('0.00', '0.00', '92.00'))
         r = v.post('/comercialAgro/contatos/', {

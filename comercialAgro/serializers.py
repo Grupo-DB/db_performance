@@ -46,7 +46,7 @@ class ProdutorSerializer(serializers.ModelSerializer):
             'id', 'nome', 'documento', 'whatsapp', 'municipio', 'tipo', 'raio_atuacao_km', 'cliente_sga', 'cadastro', 'origem',
             'vendedor', 'vendedor_nome',
             'fornecedor_atual', 'concorrente_nome', 'preco_concorrente', 'frete_concorrente',
-            'area_ha', 'culturas', 'ciclo_anos', 'ultima_aplicacao', 'dose_t_ha', 'cooperativa',
+            'area_ha', 'area_pivo_ha', 'area_arrendada_ha', 'sementeira', 'culturas', 'ciclo_anos', 'ultima_aplicacao', 'dose_t_ha', 'cooperativa',
             'faz_analise', 'laudo_url', 'coleta_oferecida', 'perfil_confirmado_ano', 'potencial_t',
             'car_codigo', 'ajuste_cadastro', 'ajuste_pedido_em', 'criado_em', 'atualizado_em', 'cadastrado_em',
         ]
@@ -136,7 +136,7 @@ class CotacaoSerializer(serializers.ModelSerializer):
             'vendedor', 'vendedor_nome', 'carteira', 'status', 'status_rotulo',
             'produto_cod', 'produto_nome', 'unidade', 'filial', 'volume_t', 'retirada',
             'preco', 'preco_padrao', 'prazo_dias', 'data_pagamento', 'parcelas', 'justificativa', 'pendencia_credito',
-            'bonificacao', 'preco_liquido', 'volume_bonificado', 'volume_nota', 'calagem',
+            'bonificacao', 'bonificacao_tipo', 'preco_liquido', 'volume_bonificado', 'volume_nota', 'calagem',
             'a_vista', 'desconto', 'desconto_efetivo', 'preco_final', 'prazo_final',
             'decidido_por_nome', 'decidido_em', 'aprovada_direto', 'aprovada_em',
             'contra_preco', 'contra_prazo', 'contra_condicao', 'contra_condicao_rotulo', 'recado', 'respondida_em',
@@ -147,7 +147,7 @@ class CotacaoSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [f for f in fields if f not in (
             'produtor', 'contato', 'produto_cod', 'filial', 'volume_t', 'retirada', 'preco', 'prazo_dias', 'data_pagamento', 'parcelas', 'justificativa',
-            'bonificacao', 'calagem')]
+            'bonificacao', 'bonificacao_tipo', 'calagem')]
 
     def get_vendedor_nome(self, o):
         return o.vendedor.nome if o.vendedor else _nome(o.autor)
