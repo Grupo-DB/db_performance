@@ -538,3 +538,29 @@ def compras_cliente(cliente: int) -> dict:
     return {'cliente': int(cliente), 'itens': itens, 'anos': resumo,
             'primeira_compra': itens[-1]['data'] if itens else None,
             'ultima_compra': itens[0]['data'] if itens else None}
+
+
+def carteira_offline(repcods) -> list[dict]:
+    """16/12/2026: clientes da carteira (os mesmos do pedido offline) para achar o produtor sem internet.
+    Só o que a busca do contato mostra: código, nome, fantasia, documento e cidade."""
+    from pedidosVenda import offline as ped_off
+    chave = f'agro:carteira-offline:{_chave_reps(repcods)}'
+    em_cache = cache.get(chave)
+    if em_cache is not None:
+        return em_cache
+    cods = ped_off.clientes_da_carteira(list(repcods or []))
+    linhas: list[dict] = []
+    cidade = base._CIDADE_UF.format(col='C.CLICIDADE')
+    for i in range(0, len(cods), 900):
+        lote = ','.join(str(int(c)) for c in cods[i:i + 900])
+        linhas += base._limpar(base._rows(f"""
+            SELECT C.CLICOD cod, C.CLINOME nome, C.CLINOMEFANT fantasia, C.CLICNPJCPF documento, {cidade} cidade,
+                   C.CLIREP repcod, C.CLIBLOQVENDA bloqueado_venda, C.CLIBLOQTOTAL bloqueado_total
+            FROM CLIENTE C WHERE C.CLICOD IN ({lote})
+        """))
+    reps = set(base._inteiros(repcods))
+    for l in linhas:
+        l['bloqueado'] = l.pop('bloqueado_venda') == 'S' or l.pop('bloqueado_total') == 'S'
+        l['da_carteira'] = l.get('repcod') in reps
+    cache.set(chave, linhas, 3600)
+    return linhas

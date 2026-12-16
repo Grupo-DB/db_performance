@@ -248,6 +248,26 @@ class ProdutorViewSet(viewsets.ModelViewSet):
                 logger.warning('Comercial Agro: ficha sem dados do SGA: %s', exc)
         return Response(dados)
 
+    @action(detail=False, methods=['get'])
+    def offline(self, request):
+        """16/12/2026: o que o celular guarda para registrar visita sem internet: os produtores do app
+        (do vendedor; gestor/interno, todos) e os clientes da carteira no SGA (sem SGA, vai só o app)."""
+        qs = Produtor.objects.select_related('vendedor__user__colaborador').order_by('nome')
+        v = vendedor_de(request.user)
+        if v and not ve_tudo(request.user):
+            qs = qs.filter(Q(vendedor=v) | Q(contatos__vendedor=v)).distinct()
+        produtores = ProdutorSerializer(qs[:4000], many=True, context={'request': request}).data
+        sga, sga_ok = [], True
+        try:
+            sga = erp_agro.carteira_offline(_repcods_de(request))
+        except Exception as exc:
+            logger.warning('Comercial Agro: carteira offline sem SGA: %s', exc)
+            sga_ok = False
+        ligados = dict(Produtor.objects.filter(cliente_sga__in=[c['cod'] for c in sga]).values_list('cliente_sga', 'id'))
+        for c in sga:
+            c['produtor'] = ligados.get(c['cod'])
+        return Response({'gerado_em': timezone.now(), 'produtores': produtores, 'sga': sga, 'sga_ok': sga_ok})
+
     @action(detail=False, methods=['post'])
     def sga(self, request):
         """Cliente da casa: cria (ou devolve) o produtor ligado ao código do SGA."""
@@ -333,6 +353,74 @@ class ProdutorViewSet(viewsets.ModelViewSet):
 
 # ── Contatos ────────────────────────────────────────────────────────────────
 
+def _ligar_car_da_visita(c: Contato) -> None:
+    """Visita com GPS e produtor ainda sem imóvel: tenta ligar ao CAR (best-effort, ~0,5 s)."""
+    if c.tipo == 'VISITA' and c.latitude is not None and not c.produtor.car_codigo:
+        try:
+            from . import geo
+            im = geo.car_no_ponto(float(c.latitude), float(c.longitude))
+            if im:
+                c.produtor.car_codigo = im['codigo']
+                c.produtor.save(update_fields=['car_codigo', 'atualizado_em'])
+        except Exception as exc:
+            logger.info('Comercial Agro: contato sem CAR: %s', exc)
+
+
+class _ErroOffline(Exception):
+    def __init__(self, texto: str, status: int = 400):
+        super().__init__(texto)
+        self.status = status
+
+
+def _produtor_da_visita_offline(d: dict, request) -> Produtor:
+    """O produtor da visita offline: o que já existia, o cliente do SGA (criado se preciso) ou o prospect novo."""
+    if d.get('produtor'):
+        p = Produtor.objects.filter(pk=d.get('produtor')).first()
+        if not p:
+            raise _ErroOffline('O produtor desta visita não existe mais no sistema.')
+        return p
+    if d.get('cliente_sga'):
+        try:
+            cod = int(d.get('cliente_sga'))
+        except (TypeError, ValueError):
+            raise _ErroOffline('Código do cliente inválido.')
+        p = Produtor.objects.filter(cliente_sga=cod).first()
+        if p:
+            return p
+        try:
+            c = erp_agro.cliente(cod)
+        except Exception as exc:
+            logger.warning('Comercial Agro: visita offline sem SGA: %s', exc)
+            raise _ErroOffline('O SGA não respondeu; a visita fica no aparelho e vai na próxima tentativa.', 503)
+        if not c:
+            raise _ErroOffline(f'Cliente {cod} não existe no SGA.')
+        cidade = (c['cidade'] or '').rsplit('-', 1)[0].strip().title()
+        return Produtor.objects.create(
+            nome=c['nome'] or c['fantasia'], documento=c['documento'], whatsapp=c['celular'], municipio=cidade,
+            cliente_sga=cod, cadastro='CADASTRADO', origem='SGA', vendedor=vendedor_de(request.user),
+            criado_por=request.user)
+    novo = d.get('novo') if isinstance(d.get('novo'), dict) else None
+    if not novo:
+        raise _ErroOffline('A visita não diz qual é o produtor.')
+    id_prod = str(novo.get('id_offline') or '').strip()[:40] or None
+    if id_prod:
+        p = Produtor.objects.filter(id_offline=id_prod).first()
+        if p:
+            return p  # 2ª visita offline ao mesmo prospect novo
+    campos = {k: v for k, v in novo.items() if k != 'id_offline'}
+    ps = ProdutorSerializer(data=campos, context={'request': request})
+    ps.is_valid(raise_exception=True)
+    return ps.save(vendedor=vendedor_de(request.user), criado_por=request.user, origem='PROSPECT',
+                   cadastro='PROSPECT', id_offline=id_prod)
+
+
+def _resposta_offline(c: Contato, request, ja_enviada: bool = False) -> dict:
+    p = c.produtor
+    return {'contato': ContatoSerializer(c, context={'request': request}).data, 'ja_enviada': ja_enviada,
+            'produtor': {'id': p.id, 'nome': p.nome, 'car_codigo': p.car_codigo}}
+
+
+
 class ContatoViewSet(viewsets.ModelViewSet):
     serializer_class = ContatoSerializer
     permission_classes = [TemAcesso]
@@ -352,16 +440,44 @@ class ContatoViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         c = serializer.save(vendedor=vendedor_de(self.request.user), autor=self.request.user)
-        # Visita com GPS e produtor ainda sem imóvel: tenta ligar ao CAR (best-effort, ~0,5 s).
-        if c.tipo == 'VISITA' and c.latitude is not None and not c.produtor.car_codigo:
-            try:
-                from . import geo
-                im = geo.car_no_ponto(float(c.latitude), float(c.longitude))
-                if im:
-                    c.produtor.car_codigo = im['codigo']
-                    c.produtor.save(update_fields=['car_codigo', 'atualizado_em'])
-            except Exception as exc:
-                logger.info('Comercial Agro: contato sem CAR: %s', exc)
+        _ligar_car_da_visita(c)
+
+    @action(detail=False, methods=['post'])
+    def offline(self, request):
+        """16/12/2026: visita registrada no celular sem internet, enviada quando a conexão voltou.
+
+        Corpo: `id_offline`, o produtor (`produtor` = id, `cliente_sga` = código do SGA ou `novo` = dados do
+        prospect com o seu `id_offline`), `perfil` (campos do produtor, opcional) e `contato`. Tudo numa
+        transação; o mesmo `id_offline` de novo devolve a visita já gravada (o app reenvia sem medo).
+        """
+        d = request.data if isinstance(request.data, dict) else {}
+        id_off = str(d.get('id_offline') or '').strip()[:40]
+        if not id_off:
+            return Response({'detail': 'Falta o identificador da visita.'}, status=400)
+        ja = Contato.objects.select_related('produtor').filter(id_offline=id_off).first()
+        if ja:
+            if ja.autor_id and ja.autor_id != request.user.id:
+                return Response({'detail': 'Identificador offline já usado por outro usuário.'}, status=409)
+            return Response(_resposta_offline(ja, request, ja_enviada=True))
+        try:
+            with transaction.atomic():
+                p = _produtor_da_visita_offline(d, request)
+                perfil = d.get('perfil') if isinstance(d.get('perfil'), dict) else {}
+                # Offline o aparelho pode não ter o perfil atual: campo vazio não apaga o que já está no servidor.
+                perfil = {k: v for k, v in perfil.items() if v is not None and v != '' and v != []}
+                if perfil:
+                    ps = ProdutorSerializer(p, data=perfil, partial=True, context={'request': request})
+                    ps.is_valid(raise_exception=True)
+                    p = ps.save()
+                dados = {**(d.get('contato') if isinstance(d.get('contato'), dict) else {}), 'produtor': p.id}
+                cs = ContatoSerializer(data=dados, context={'request': request})
+                cs.is_valid(raise_exception=True)
+                c = cs.save(vendedor=vendedor_de(request.user), autor=request.user, id_offline=id_off)
+        except _ErroOffline as e:
+            return Response({'detail': str(e)}, status=e.status)
+        _ligar_car_da_visita(c)
+        c.produtor.refresh_from_db()
+        return Response(_resposta_offline(c, request), status=201)
 
     @action(detail=True, methods=['post'])
     def feito(self, request, pk=None):

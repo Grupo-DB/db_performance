@@ -127,6 +127,8 @@ class Produtor(models.Model):
     laudo = models.FileField(upload_to='comercialAgro/laudos/', null=True, blank=True)
     coleta_oferecida = models.BooleanField(default=False)
     perfil_confirmado_ano = models.PositiveSmallIntegerField(null=True, blank=True)
+    # 16/12/2026: prospect criado no celular sem internet (duas visitas offline ao mesmo prospect = um produtor só).
+    id_offline = models.CharField(max_length=40, null=True, blank=True, unique=True)
 
     # Imóvel no CAR (ligado pelo check-in da visita ou pela prospecção)
     car_codigo = models.CharField(max_length=60, blank=True, default='', db_index=True)
@@ -178,6 +180,8 @@ class Contato(models.Model):
     proximo_feito_em = models.DateTimeField(null=True, blank=True)
     # 15/12/2026: cálculo de calagem feito no popup durante o contato (formulário + resultado).
     calagem = models.JSONField(default=dict, blank=True)
+    # 16/12/2026: visita registrada sem internet; o 2º envio do mesmo id devolve a mesma visita.
+    id_offline = models.CharField(max_length=40, null=True, blank=True, unique=True)
     criado_em = models.DateTimeField(auto_now_add=True)
 
     class Meta:

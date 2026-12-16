@@ -554,3 +554,63 @@ class PrecoPadrao90Tests(SimpleTestCase):
         with mock.patch.object(erp_agro.base, 'catalogo', return_value=cat), mock.patch.object(erp_agro, '_sem_tabela', return_value=[]):
             out = {p['cod']: (p['preco_padrao'], p['preco_sga']) for p in erp_agro.produtos(0, 5)}
         self.assertEqual(out, {1: (90.0, 95.0), 2: (88.0, 88.0)})
+
+
+@mock.patch('comercialAgro.geo.car_no_ponto', return_value={'codigo': 'RS-123-ABC'})
+class VisitaOfflineTests(TestCase):
+    """16/12/2026: visita guardada no celular sem internet e enviada depois."""
+
+    def setUp(self):
+        self.u = User.objects.create_user('paulo')
+        self.v = VendedorAgro.objects.create(user=self.u, repcods=[82])
+        self.c = APIClient()
+        self.c.force_authenticate(self.u)
+
+    def _visita(self, **extra):
+        return {'id_offline': 'v-1', 'contato': {
+            'tipo': 'VISITA', 'data_hora': '2026-12-16T08:30:00-03:00', 'latitude': '-28.640000', 'longitude': '-53.600000',
+            'resultado': 'RELACIONAMENTO', 'proximo_passo': 'Voltar com laudo', 'proximo_data': '2026-12-30',
+            'observacao': 'Sem sinal na lavoura'}, **extra}
+
+    def test_prospect_novo_com_car_e_reenvio_sem_duplicar(self, car):
+        corpo = self._visita(novo={'id_offline': 'p-1', 'nome': 'João da Coxilha', 'municipio': 'Cruz Alta'},
+                             perfil={'area_ha': '320', 'culturas': ['Soja']})
+        r = self.c.post('/comercialAgro/contatos/offline/', corpo, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(r.data['produtor']['car_codigo'], 'RS-123-ABC')
+        p = Produtor.objects.get(nome='João da Coxilha')
+        self.assertEqual((p.area_ha, p.culturas, p.vendedor, p.cadastro), (Decimal('320.0'), ['Soja'], self.v, 'PROSPECT'))
+        c = Contato.objects.get()
+        self.assertEqual((c.autor, str(c.latitude), c.data_hora.day), (self.u, '-28.640000', 16))
+        # 2º envio do mesmo id: devolve a mesma visita
+        r2 = self.c.post('/comercialAgro/contatos/offline/', corpo, format='json')
+        self.assertEqual((r2.status_code, r2.data['ja_enviada']), (200, True))
+        self.assertEqual(Contato.objects.count(), 1)
+        # outra visita offline ao mesmo prospect novo: mesmo produtor
+        r3 = self.c.post('/comercialAgro/contatos/offline/', {**corpo, 'id_offline': 'v-2'}, format='json')
+        self.assertEqual(r3.status_code, 201)
+        self.assertEqual(Produtor.objects.count(), 1)
+
+    def test_erro_de_regra_nao_deixa_produtor_pela_metade(self, car):
+        corpo = self._visita(novo={'id_offline': 'p-9', 'nome': 'Sem passo'})
+        corpo['contato']['proximo_passo'] = ''
+        r = self.c.post('/comercialAgro/contatos/offline/', corpo, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertFalse(Produtor.objects.exists())
+
+    def test_cliente_do_sga_e_carteira(self, car):
+        with mock.patch('comercialAgro.erp_agro.cliente', return_value={
+                'cod': 77, 'nome': 'Fazenda X', 'fantasia': '', 'documento': '1', 'cidade': 'CRUZ ALTA - RS', 'celular': ''}):
+            r = self.c.post('/comercialAgro/contatos/offline/', self._visita(cliente_sga=77), format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(Produtor.objects.get().cliente_sga, 77)
+        with mock.patch('comercialAgro.erp_agro.carteira_offline', return_value=[{'cod': 77, 'nome': 'Fazenda X'}, {'cod': 78, 'nome': 'Y'}]):
+            r = self.c.get('/comercialAgro/produtores/offline/')
+        self.assertEqual(len(r.data['produtores']), 1)
+        self.assertEqual([c['produtor'] for c in r.data['sga']], [Produtor.objects.get().id, None])
+
+    def test_sga_fora_volta_503(self, car):
+        with mock.patch('comercialAgro.erp_agro.cliente', side_effect=OSError('timeout')):
+            r = self.c.post('/comercialAgro/contatos/offline/', self._visita(cliente_sga=77), format='json')
+        self.assertEqual(r.status_code, 503)
+        self.assertFalse(Contato.objects.exists())
