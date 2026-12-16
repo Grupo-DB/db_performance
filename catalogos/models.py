@@ -768,3 +768,18 @@ class ObservacaoCompra(models.Model):
         unique_together = ('requisicao', 'codigo')
         verbose_name = 'Observação de compra'
         verbose_name_plural = 'Observações de compra'
+
+
+class ObservacaoItem(models.Model):
+    """
+    16/12/2026: observação da equipe sobre um item do almoxarifado (ESTQCOD), na gaveta e no detalhe do item.
+    Uma por item, compartilhada por todos que veem a tela; vale para todas as filiais.
+    """
+    codigo = models.IntegerField(unique=True, help_text='ESTQCOD do item')
+    texto = models.CharField(max_length=300)
+    autor = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    atualizado_em = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Observação de item'
+        verbose_name_plural = 'Observações de item'

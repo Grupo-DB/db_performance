@@ -409,3 +409,37 @@ class CompraSoProdutoTests(SimpleTestCase):
         from . import almoxarifado as ax
         self.assertIn("PC.PCOMPRODSERV = 'P'", ax._SQL_COMPRAS)
         self.assertIn("PC.PCOMPRODSERV = 'P'", ax._SQL_COTACOES)
+
+
+class ObservacaoItemTests(TestCase):
+    """16/12/2026: observação por item e série de consumo com o acesso do Suprimentos."""
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        self.u = User.objects.create(username='almox-obs', is_superuser=True, first_name='Ana')
+        self.client.force_authenticate(self.u)
+
+    def test_gravar_ler_e_apagar(self):
+        url = '/catalogos/erp/almoxarifado/itens/observacoes/'
+        r = self.client.put(url, {'codigo': 747, 'texto': '  pedir só em março  '}, format='json')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()['obs']['texto'], 'pedir só em março')
+        self.assertEqual(self.client.get(url).json()['747']['autor'], 'Ana')
+        self.client.put(url, {'codigo': 747, 'texto': 'outra'}, format='json')
+        self.assertEqual(len(self.client.get(url).json()), 1)
+        r = self.client.put(url, {'codigo': 747, 'texto': ''}, format='json')
+        self.assertIsNone(r.json()['obs'])
+        self.assertEqual(self.client.get(url).json(), {})
+        self.assertEqual(self.client.put(url, {'texto': 'x'}, format='json').status_code, 400)
+        self.client.force_authenticate(User.objects.create(username='sem-grupo'))
+        self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_serie(self):
+        from unittest import mock
+        from catalogos import almox_insumos
+        with mock.patch.object(almox_insumos, 'serie_item', return_value={'codigo': 5, 'passo': 'mes', 'barras': []}) as f:
+            r = self.client.get('/catalogos/erp/almoxarifado/itens/5/serie/?filial=todas&passo=semana')
+        self.assertEqual(r.status_code, 200)
+        f.assert_called_once_with(5, None, 'semana')
+        self.assertEqual(self.client.get('/catalogos/erp/almoxarifado/itens/5/serie/?passo=dia').status_code, 400)

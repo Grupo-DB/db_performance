@@ -1787,6 +1787,55 @@ def almoxarifado_observacoes_compra(request):
     return Response({'chave': f'{requisicao}:{codigo}', 'obs': _obs_compra_dict(o)})
 
 
+@api_view(['GET', 'PUT'])
+def almoxarifado_observacoes_item(request):
+    """
+    16/12/2026: observação compartilhada por item do almoxarifado. GET → {"<codigo>": {texto, autor, em}};
+    PUT {codigo, texto} grava; texto vazio apaga.
+    """
+    from .models import ObservacaoItem
+
+    erro = _almox_acesso(request)
+    if erro:
+        return erro
+    if request.method == 'GET':
+        return Response({str(o.codigo): _obs_compra_dict(o) for o in ObservacaoItem.objects.select_related('autor')})
+    try:
+        codigo = int(request.data.get('codigo'))
+    except (TypeError, ValueError):
+        return Response({'erro': 'Informe o item.'}, status=status.HTTP_400_BAD_REQUEST)
+    if codigo <= 0:
+        return Response({'erro': 'Informe o item.'}, status=status.HTTP_400_BAD_REQUEST)
+    texto = str(request.data.get('texto') or '').strip()[:300]
+    if not texto:
+        ObservacaoItem.objects.filter(codigo=codigo).delete()
+        return Response({'chave': str(codigo), 'obs': None})
+    o, _ = ObservacaoItem.objects.update_or_create(codigo=codigo, defaults={'texto': texto, 'autor': request.user})
+    return Response({'chave': str(codigo), 'obs': _obs_compra_dict(o)})
+
+
+@api_view(['GET'])
+def almoxarifado_serie_item(request, codigo):
+    """16/12/2026: consumo de um item em barras para o detalhe do Almoxarifado (mesma série do Insumos, mas
+    com o acesso do Suprimentos): ?filial=0|…|todas &passo=semana|mes|ano."""
+    from . import almox_insumos
+
+    erro = _almox_acesso(request)
+    if erro:
+        return erro
+    filial, erro = _almox_filial(request.GET.get('filial'))
+    if erro:
+        return erro
+    passo = request.GET.get('passo') or 'mes'
+    if passo not in almox_insumos.PASSOS_SERIE:
+        return Response({'erro': 'passo deve ser semana, mes ou ano.'}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        return Response(almox_insumos.serie_item(codigo, filial, passo))
+    except Exception as exc:
+        logger.exception('série do item do almoxarifado')
+        return Response({'erro': f'Falha na consulta ao SGA: {exc}'}, status=status.HTTP_502_BAD_GATEWAY)
+
+
 def _obs_compra_dict(o) -> dict:
     u = o.autor
     return {'texto': o.texto, 'autor': (u.get_full_name() or u.username) if u else '', 'em': o.atualizado_em}
