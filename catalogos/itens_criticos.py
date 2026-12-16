@@ -21,7 +21,8 @@ Situação (a coluna "AVISO" das planilhas):
 - sem_estoque: estoque zero com consumo;
 - atencao: cobertura abaixo de `atencao_dias` (planilha: "estoque < média do mês"/"< consumo de 30 dias");
 - excesso: cobertura acima de `excesso_dias` (só embalagens: "> consumo de 90 dias");
-- sem_consumo: não saiu nada nos últimos `base_dias`;
+- sem_consumo: não saiu nada nos últimos `base_dias` nem nos últimos 365 dias (16/12/2026: com consumo
+  só no ano, a média do item é a de 365 dias — `media_12m`);
 - ok.
 Sugestão de compra = o que falta para cobrir `atencao_dias` (+ o prazo, se houver) descontando
 o que já está em compra.
@@ -41,6 +42,9 @@ logger = logging.getLogger(__name__)
 JANELAS = (15, 30, 60, 90)
 BASES = (30, 60, 90, 180, 365)
 MESES = 12
+# 16/12/2026: peça de desgaste (revestimento, martelo) sai de tempos em tempos: sem consumo na base da lista,
+# mas com consumo no ano, a média do item passa a ser a dos 365 dias (marcada `media_12m`).
+ANO_DIAS = 365
 SITUACOES = ('sem_estoque', 'atencao', 'ok', 'excesso', 'sem_consumo', 'sob_demanda', 'silenciado')
 DIAS_NOVO = 30   # selo "Novo" no item que entrou na lista (à mão ou pelo grupo do SGA)
 
@@ -93,6 +97,9 @@ def consumo_por_item(mov: pd.DataFrame, hoje: date, base_dias: int) -> dict[int,
             'base': max(0.0, round(float(g.CONS_Q[idade < base_dias].sum()), 3)),
             # valor (R$) do consumo no período da média — soma de seção com unidades diferentes
             'base_valor': max(0.0, round(float(g.CONS_V[idade < base_dias].sum()), 2)) if 'CONS_V' in g else 0.0,
+            # 16/12/2026: últimos 365 dias — reserva para a média quando a base da lista não pega consumo.
+            'ano': max(0.0, round(float(g.CONS_Q[idade < ANO_DIAS].sum()), 3)),
+            'ano_valor': max(0.0, round(float(g.CONS_V[idade < ANO_DIAS].sum()), 2)) if 'CONS_V' in g else 0.0,
         }
     return out
 
@@ -124,6 +131,11 @@ def montar_item(it, r, cons: dict | None, lista) -> dict:
     estoque = saldo + fabrica if somar else saldo          # o estoque da projeção
     base_q = _n(cons.get('base'))
     cons_dia = base_q / lista.base_dias if lista.base_dias else 0.0
+    cons_dia_valor = _n(cons.get('base_valor')) / lista.base_dias if lista.base_dias else 0.0
+    media_12m = cons_dia <= 0 and _n(cons.get('ano')) > 0 and (lista.base_dias or 0) < ANO_DIAS
+    if media_12m:
+        cons_dia = _n(cons.get('ano')) / ANO_DIAS
+        cons_dia_valor = _n(cons.get('ano_valor')) / ANO_DIAS
     cobertura = round(estoque / cons_dia, 1) if cons_dia > 0 else None
     compra = ax.resumo_compra(getattr(r, 'COMPRAS', None) if r is not None else None)
     rg = regra(it, lista)
@@ -161,7 +173,8 @@ def montar_item(it, r, cons: dict | None, lista) -> dict:
         'consumo_janelas': {str(n): _n((cons.get('janelas') or {}).get(n)) for n in JANELAS},
         'media_mensal': round(cons_dia * 30, 3),
         'consumo_dia': round(cons_dia, 4),
-        'consumo_dia_valor': round(_n(cons.get('base_valor')) / lista.base_dias, 4) if lista.base_dias else 0.0,
+        'consumo_dia_valor': round(cons_dia_valor, 4),
+        'media_12m': media_12m,
         'cobertura_dias': cobertura,
         'situacao': sit,
         'regra': rg,

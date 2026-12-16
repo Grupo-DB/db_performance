@@ -78,6 +78,16 @@ class MontarTests(TestCase):
         r = d['listas'][0]['resumo']
         self.assertEqual((r['atencao'], r['sem_estoque'], r['excesso'], r['alerta_sem_compra']), (1, 1, 1, 1))
 
+    def test_media_12m_quando_a_base_nao_pega(self):
+        # 16/12/2026: revestimento sem saída nos últimos 30 dias mas com 73 no ano → média de 365 dias, não "sem consumo".
+        m = mov((1, '2026-12-01', 60), (4, '2026-06-10', 73), (7, '2025-01-05', 30))
+        d = ic.montar([self.lista], {0: self.df}, {0: m}, HOJE)
+        itens = {i['codigo']: i for i in d['listas'][0]['itens']}
+        self.assertFalse(itens[1]['media_12m'])
+        self.assertTrue(itens[4]['media_12m'])
+        self.assertEqual((itens[4]['consumo_dia'], itens[4]['situacao']), (0.2, 'sem_estoque'))
+        self.assertEqual((itens[7]['media_12m'], itens[7]['situacao']), (False, 'sem_consumo'))   # nada no último ano
+
     def test_sem_aviso_acompanha_mas_nao_avisa(self):
         # 15/12/2026: "marcar para um item não gerar avisos" — situação real guardada, sugestão e somas seguem.
         ItemCritico.objects.filter(lista=self.lista, codigo__in=(1, 4)).update(sem_aviso=True)
