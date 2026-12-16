@@ -540,3 +540,17 @@ class CarregadoTests(SimpleTestCase):
             self.assertNotIn('PEDREP IN', rows.call_args[0][0])
             erp_agro.pedidos([34], date(2026, 1, 1), date(2027, 1, 1))
             self.assertIn('PEDREP IN (34)', rows.call_args[0][0])
+
+
+class PrecoPadrao90Tests(SimpleTestCase):
+    """16/12/2026: preço padrão da cotação = R$ 90/t; o preço próprio do cliente continua."""
+
+    def test_produtos(self):
+        from comercialAgro import erp_agro
+        cat = [{'cod': 1, 'descricao': 'CALCARIO GRANEL', 'unidade': 'TN', 'grupo_cod': next(iter(regras.GRUPOS_AGRO)),
+                'preco_tabela': 95, 'preco_cliente': False},
+               {'cod': 2, 'descricao': 'CALCARIO FILLER', 'unidade': 'TN', 'grupo_cod': next(iter(regras.GRUPOS_AGRO)),
+                'preco_tabela': 88, 'preco_cliente': True}]
+        with mock.patch.object(erp_agro.base, 'catalogo', return_value=cat), mock.patch.object(erp_agro, '_sem_tabela', return_value=[]):
+            out = {p['cod']: (p['preco_padrao'], p['preco_sga']) for p in erp_agro.produtos(0, 5)}
+        self.assertEqual(out, {1: (90.0, 95.0), 2: (88.0, 88.0)})

@@ -54,8 +54,11 @@ def produtos(filial: int = 0, cliente: int | None = None) -> list[dict]:
     """Produtos agro vendidos em tonelada, com o preço padrão (tabela do SGA) na unidade."""
     catalogo = [p for p in base.catalogo(filial, cliente) if p.get('grupo_cod') in regras.GRUPOS_AGRO]
     itens = [p for p in catalogo if (p.get('unidade') or '').upper() in ('TN', 'TON', 'T')]
+    # 16/12/2026: o preço padrão da cotação é R$ 90/t (regras.PRECO_PADRAO_T) em vez da tabela geral do SGA;
+    # o preço próprio do cliente (PRECOCLIENTE dele) continua valendo. `preco_sga` guarda o da tabela.
     out = [{'cod': p['cod'], 'descricao': p['descricao'], 'unidade': p['unidade'],
-            'preco_padrao': float(p['preco_tabela']), 'preco_cliente': p['preco_cliente']} for p in itens]
+            'preco_padrao': float(p['preco_tabela']) if p['preco_cliente'] else float(regras.PRECO_PADRAO_T),
+            'preco_sga': float(p['preco_tabela']), 'preco_cliente': p['preco_cliente']} for p in itens]
     # Só o que NÃO tem tabela: os sacos de calcário/filler (25 kg) têm preço e ficam fora de propósito.
     com_tabela = {p['cod'] for p in catalogo}
     out += [p for p in _sem_tabela() if p['cod'] not in com_tabela]

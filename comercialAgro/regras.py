@@ -94,6 +94,8 @@ MAX_PARCELAS = 12
 # e o preço efetivo por tonelada entregue é Q·P ÷ (Q + bonificado) — com B = P dá P − b no MAIS.
 BONIF_TIPOS = ('MAIS', 'COMPLEMENTO')
 BONIF_BASE_PADRAO = Decimal('90')
+# 16/12/2026: preço padrão da cotação (R$/t) para os produtos com tabela no SGA, salvo preço próprio do cliente.
+PRECO_PADRAO_T = Decimal('90')
 
 
 def _fator_bonif(bonif, tipo, base) -> Decimal:
