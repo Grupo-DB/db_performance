@@ -919,6 +919,26 @@ def almoxarifado_resumo(request):
 
 
 @api_view(['GET'])
+def almoxarifado_movimentos_busca(request):
+    """17/12/2026: pesquisa em Movimentações recentes (30 dias). ?q=&filial=&fonte= (como o resumo)."""
+    from . import almoxarifado
+
+    if (erro := _almox_acesso(request, tela='visao')):
+        return erro
+    filial, erro = _almox_filial(request.GET.get('filial'))
+    if erro:
+        return erro
+    periodo, erro = _almox_periodo(request)
+    if erro:
+        return erro
+    termo = (request.GET.get('q') or '').strip()[:80]
+    try:
+        return Response(almoxarifado.buscar_movimentos(filial, _almox_fonte(request), termo, periodo))
+    except Exception as exc:
+        return Response({'erro': f'Falha na consulta ao SGA: {exc}'}, status=status.HTTP_502_BAD_GATEWAY)
+
+
+@api_view(['GET'])
 def almoxarifado_foto(request, cod):
     """Foto do item (ESTOQUEFOTO do SGA) reduzida: ?lado=360 (64 a 1200). {imagem: data URL | null}."""
     from . import almoxarifado

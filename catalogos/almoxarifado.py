@@ -81,6 +81,7 @@ logger = logging.getLogger(__name__)
 EMPRESA = 1
 CACHE_SEG = 600
 DIAS_MOVIMENTO = 30
+MAX_BUSCA_MOV = 300  # 17/12/2026: teto da pesquisa em Movimentações recentes
 DIAS_CONSUMO = 90          # janela padrão do consumo médio diário
 DIAS_CONSUMO_MAX = 731     # período escolhido na tela: até 2 anos
 PRAZO_PADRAO = 7           # dias de cobertura que acendem o atenção
@@ -831,7 +832,17 @@ def montar_movimentos(mov: pd.DataFrame, itens: pd.DataFrame, hoje: date) -> dic
     vazio['saidas'] = [round(float(saida.get(d, 0.0)), 2) for d in dias]
 
     ult = m.sort_values('DATA', ascending=False).head(15)
-    vazio['ultimas'] = [{
+    vazio['ultimas'] = _linhas_mov(ult, info)
+    return vazio
+
+
+def _sem_acento(txt) -> str:
+    import unicodedata
+    return ''.join(c for c in unicodedata.normalize('NFD', str(txt or '')) if unicodedata.category(c) != 'Mn').lower()
+
+
+def _linhas_mov(ult: pd.DataFrame, info: pd.DataFrame) -> list[dict]:
+    return [{
         'data': pd.Timestamp(r.DATA).date().isoformat(),
         'tipo': TIPOS_MOVIMENTO.get(int(r.TIPO), str(r.TIPO)),
         'entrada': bool(r.QUANT > 0),
@@ -842,7 +853,29 @@ def montar_movimentos(mov: pd.DataFrame, itens: pd.DataFrame, hoje: date) -> dic
         'unidade': str(info.at[r.ESTQ, 'ESPSIGLA'] or '').strip(),
         'valor': round(float(r.VALOR), 2),
     } for r in ult.itertuples()]
-    return vazio
+
+
+def buscar_movimentos(filial: int | None, fonte: str, termo: str, periodo=None) -> dict:
+    """17/12/2026: pesquisa nas movimentações dos últimos DIAS_MOVIMENTO dias (mesmo recorte da tabela
+    Movimentações recentes). Todas as palavras precisam aparecer em código, item, grupo ou tipo."""
+    desde, ate = periodo or periodo_consumo()
+    itens, erp, prazos = _preparado(filial, fonte, (desde, ate))
+    cards = montar_grupos(itens, erp['grupos'], prazos)
+    recorte = itens[itens.RAIZ.isin([c['codigo'] for c in cards])]
+    mov = erp['mov']
+    partes = _sem_acento(termo).split()
+    if mov.empty or not partes:
+        return {'total': 0, 'linhas': [], 'limite': MAX_BUSCA_MOV}
+    info = recorte.drop_duplicates('ESTQCOD').set_index('ESTQCOD')
+    m = mov[mov.ESTQ.isin(info.index)].copy()
+    m['QUANT'] = pd.to_numeric(m.QUANT, errors='coerce').fillna(0.0)
+    m['VALOR'] = pd.to_numeric(m.VALOR, errors='coerce').fillna(0.0).abs()
+    m.loc[m.VALOR > CUSTO_UNITARIO_MAX * 10, 'VALOR'] = 0.0
+    alvo_item = {cod: _sem_acento(f"{cod} {info.at[cod, 'ESTQNOME']} {info.at[cod, 'RAIZ_NOME']}") for cod in m.ESTQ.unique()}
+    alvo = [alvo_item[e] + ' ' + _sem_acento(TIPOS_MOVIMENTO.get(int(t), str(t))) for e, t in zip(m.ESTQ, m.TIPO)]
+    m = m[[all(p in a for p in partes) for a in alvo]]
+    m = m.sort_values('DATA', ascending=False)
+    return {'total': int(len(m)), 'linhas': _linhas_mov(m.head(MAX_BUSCA_MOV), info), 'limite': MAX_BUSCA_MOV}
 
 
 # ── Dados do app (mínimos e prazos) ─────────────────────────────────────────

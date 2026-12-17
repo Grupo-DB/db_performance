@@ -88,6 +88,26 @@ class AlmoxarifadoTests(SimpleTestCase):
         self.assertEqual(len(m['ultimas']), 2)
         self.assertEqual(m['ultimas'][0]['tipo'], 'Entrada (nota)')
 
+    def test_busca_movimentos_17_12(self):
+        from unittest.mock import patch
+        df = self.preparar([item(1, 11, 3, 0), item(2, 11, 3, 0)])
+        df.loc[df.ESTQCOD == 1, 'ESTQNOME'] = 'CANETA BIC AZUL'
+        df.loc[df.ESTQCOD == 2, 'ESTQNOME'] = 'PORCA SEXTAVADA 3/8'
+        mov = pd.DataFrame([
+            {'DATA': '2026-11-11', 'TIPO': 2, 'ESTQ': 1, 'QUANT': -1, 'VALOR': -1, 'FIL': 0},
+            {'DATA': '2026-11-10', 'TIPO': 1, 'ESTQ': 1, 'QUANT': 5, 'VALOR': 5, 'FIL': 0},
+            {'DATA': '2026-11-10', 'TIPO': 2, 'ESTQ': 2, 'QUANT': -24, 'VALOR': -3, 'FIL': 0},
+            {'DATA': '2026-11-10', 'TIPO': 2, 'ESTQ': 999, 'QUANT': -2, 'VALOR': -20, 'FIL': 0},
+        ])
+        with patch.object(a, '_preparado', return_value=(df, {'mov': mov, 'grupos': None}, {})):
+            r = a.buscar_movimentos(0, 'sga', 'cáneta  azul')
+            self.assertEqual(r['total'], 2)
+            self.assertEqual(r['linhas'][0]['data'], '2026-11-11')
+            self.assertEqual(a.buscar_movimentos(0, 'sga', 'caneta requisicao')['total'], 1)
+            self.assertEqual(a.buscar_movimentos(0, 'sga', '2')['total'] >= 1, True)
+            self.assertEqual(a.buscar_movimentos(0, 'sga', 'parafuso')['total'], 0)
+            self.assertEqual(a.buscar_movimentos(0, 'sga', '   ')['total'], 0)
+
 
 class ArvoreSubgruposTests(SimpleTestCase):
     GRUPOS = pd.concat([GRUPOS, pd.DataFrame([
