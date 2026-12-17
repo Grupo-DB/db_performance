@@ -163,6 +163,7 @@ class MuralView(Base):
         problemas: dict[int, list[ProblemaEquipamento]] = {}
         for p in ProblemaEquipamento.objects.filter(equipamento__in=codigos, resolvido_em__isnull=True):
             problemas.setdefault(p.equipamento, []).append(p)
+        probl_sga = _seguro(erp.problemas_sga, {})
         horimetros = _seguro(_horimetros, {})
         oficina = _seguro(lambda: erp.ultima_oficina(codigos), {})
         preventivas = _seguro(lambda: _preventivas_por_equipamento(codigos), {})
@@ -186,6 +187,9 @@ class MuralView(Base):
                 'sugestao': regras.sugestao_relevante(regras.sugestao(ats), sit['situacao']),
                 'problemas_abertos': [{'titulo': p.titulo, 'gravidade': p.gravidade, 'sistema': p.sistema}
                                       for p in sorted(problemas.get(e['cod'], []), key=lambda p: -PESO_GRAVIDADE[p.gravidade])],
+                # 18/12/2026: defeitos lançados nas OS corretivas abertas do SGA (só os ainda não feitos)
+                'problemas_sga': [{'titulo': p['titulo'], 'os': p['os'], 'classe': p['classe']}
+                                  for p in probl_sga.get(e['cod'], []) if not p['feito']],
                 'horimetro': (horimetros.get(e['cod']) or {}).get('horimetro'),
                 'ultima_oficina': oficina.get(e['cod']),
                 'dias_sem_oficina': _dias_desde(oficina.get(e['cod'])),
@@ -228,6 +232,7 @@ class EquipamentoView(Base):
             **e, **sit,
             'foto': _fotos({cod}).get(cod),
             'problemas': [_problema_dict(p) for p in problemas],
+            'problemas_sga': _seguro(erp.problemas_sga, {}).get(cod, []),
             'compras': _seguro(lambda: erp.compras(cod), None),
             'diesel': regras.diesel(leituras, cod, hoje) if leituras else None,
             'horimetro': hr,

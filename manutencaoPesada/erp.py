@@ -29,6 +29,40 @@ def equipamentos() -> list[dict]:
     return _cacheado('pesada:equipamentos', 30 * 60, buscar)
 
 
+_SIT_OS = {0: 'Pendente', 1: 'Programada', 2: 'Aberta', 3: 'Suspensa'}
+
+
+def problemas_sga() -> dict[int, list[dict]]:
+    """Defeitos lançados no SGA (18/12/2026): tarefas corretivas (IMANCATEG C/R) das OS pendentes,
+    programadas, abertas ou suspensas, por equipamento. O título da tarefa É o defeito ("VELOCIMETRO NAO
+    FUNCIONA"); IMANOBS/IMANCAUSA quando preenchidos. IMANOK = 'S' é tarefa já feita na OS ainda aberta.
+    Uma consulta só para toda a frota (~1.600 linhas, 0,3 s), no cache curto do painel de OS."""
+    def buscar():
+        por: dict[int, list[dict]] = {}
+        for r in _rows("""
+            SELECT e.EMANEQP eqp, m.MANCOD os, m.MANSIT sit, c.CMANNOME classe,
+                   NULLIF(m.MANDTREQ,'18991230') dt_req, i.IMANCOD item, i.IMANOK ok, i.IMANNOME nome,
+                   CAST(i.IMANOBS AS varchar(400)) obs, CAST(i.IMANCAUSA AS varchar(300)) causa
+            FROM MANUTENCAO m
+            JOIN EQUIPAMENTOMANUTENCAO e ON e.EMANMAN = m.MANCOD
+            JOIN ITEMMANUTENCAO i ON i.IMANEMAN = e.EMANCOD
+            LEFT JOIN CLASSEMANUTENCAO c ON c.CMANCOD = m.MANCMAN
+            WHERE m.MANSIT IN (0,1,2,3) AND i.IMANCATEG IN ('C','R') AND e.EMANEQP > 0
+            ORDER BY m.MANCOD DESC, i.IMANSEQ"""):
+            titulo = (r['nome'] or '').strip()
+            if not titulo:
+                continue
+            obs, causa = (r['obs'] or '').strip(), (r['causa'] or '').strip()
+            por.setdefault(int(r['eqp']), []).append({
+                'item': r['item'], 'os': r['os'], 'situacao': r['sit'], 'situacao_nome': _SIT_OS.get(r['sit'], ''),
+                'classe': (r['classe'] or '').strip(), 'aberta_em': r['dt_req'], 'titulo': titulo,
+                'detalhe': ' · '.join(x for x in (obs, f'Causa: {causa}' if causa and causa != obs else '') if x),
+                'feito': (r['ok'] or '').strip().upper() == 'S',
+            })
+        return por
+    return os_erp._cacheado('pesada:problemas_sga', os_erp.CACHE_CURTO, buscar)
+
+
 def ativas_por_equipamento(codigos: set[int]) -> dict[int, list[dict]]:
     """OS pendentes/programadas/abertas/suspensas dos equipamentos (do cache de 2 min do painel de OS)."""
     por: dict[int, list[dict]] = {}
