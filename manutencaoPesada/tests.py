@@ -318,9 +318,13 @@ class ParadoPorOsTests(TestCase):
         ativas = [{'os': 144063, 'situacao': 2, 'aberta_em': datetime(2026, 12, 1, 14, 0), 'titulo': 'CONSERTO TROCADOR DE CALOR',
                    'descricao': 'CONTINUACAO DA OS 142760 DE 10/11/2026'},
                   {'os': 143180, 'situacao': 2, 'aberta_em': datetime(2026, 11, 17), 'titulo': 'X', 'descricao': ''}]
-        o = regras.os_que_para(ativas, agora)
+        o = regras.os_que_para(ativas, datetime(2026, 12, 5))
         self.assertEqual((o['os'], o['desde'], o['desde_observacao'], o['continuacao_de']),
                          (144063, datetime(2026, 11, 10), True, 142760))
+        # os 30 dias contam da data da observação: em 17/12 a 144063 (10/11) já passou; vale a 143180 (17/11 → 30 dias)
+        o = regras.os_que_para(ativas, agora)
+        self.assertEqual((o['os'], o['desde_observacao']), (143180, False))
+        self.assertIsNone(regras.os_que_para(ativas[:1], agora))
         # data depois da abertura ou absurda não vale
         self.assertIsNone(regras.data_na_observacao('peça chega 20/12/2026', datetime(2026, 12, 1)))
         self.assertIsNone(regras.data_na_observacao('31/02/2026', datetime(2026, 12, 1)))

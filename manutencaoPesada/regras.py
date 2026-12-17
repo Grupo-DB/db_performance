@@ -191,7 +191,8 @@ def data_na_observacao(texto: str | None, limite=None):
 
 
 def os_que_para(ativas: list[dict], agora) -> dict | None:
-    """OS Aberta (aberta até DIAS_OS_PARADO dias atrás) que deixa o equipamento parado, ou None.
+    """OS Aberta que deixa o equipamento parado, ou None: parada (data da observação, senão abertura)
+    há até DIAS_OS_PARADO dias.
     Com várias, vale a que parou primeiro; o "desde" é a data da observação ou, sem ela, a abertura."""
     import re
     agora = agora.replace(tzinfo=None)
@@ -200,10 +201,13 @@ def os_que_para(ativas: list[dict], agora) -> dict | None:
         if o.get('situacao') != 2:
             continue
         aberta = _quando(o.get('aberta_em'))
-        if not aberta or (agora - aberta).days > DIAS_OS_PARADO:
+        if not aberta:
             continue
         obs = (o.get('descricao') or '').strip()
         data_obs = data_na_observacao(obs, aberta)
+        # 17/12/2026: os 30 dias contam da data da observação (quando a máquina parou), não da abertura
+        if (agora - (data_obs or aberta)).days > DIAS_OS_PARADO:
+            continue
         cont = re.search(r'\bOS\s*(?:N[º°O.]?\s*)?(\d{4,7})', obs, re.I)
         candidatas.append({'os': o['os'], 'aberta_em': aberta, 'desde': data_obs or aberta,
                            'desde_observacao': bool(data_obs), 'observacao': obs,
