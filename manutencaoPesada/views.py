@@ -131,6 +131,24 @@ class Base(APIView):
         return next((e for e in erp.equipamentos() if e['cod'] == cod), None)
 
 
+class VersaoMuralView(APIView):
+    """17/12/2026: assinatura barata do que é marcado no Manager (situação, problemas, OS ligadas, fotos).
+    O modo TV pergunta a cada 10 s e recarrega o mural na hora quando muda. Não toca o SGA."""
+    permission_classes = [PodeVer]
+
+    def get(self, request):
+        from django.db.models import Count, Max, Q
+        partes = [
+            SituacaoEquipamento.objects.aggregate(n=Count('id'), m=Max('atualizado_em')),
+            HistoricoSituacao.objects.aggregate(n=Count('id'), m=Max('id')),
+            ProblemaEquipamento.objects.aggregate(n=Count('id'), m=Max('id'), r=Max('resolvido_em'),
+                                                  a=Count('id', filter=Q(resolvido_em__isnull=True))),
+            VinculoOS.objects.aggregate(n=Count('id'), m=Max('id')),
+            FotoEquipamento.objects.aggregate(n=Count('id'), m=Max('enviada_em')),
+        ]
+        return Response({'versao': '|'.join(str(sorted(p.items())) for p in partes)})
+
+
 class MuralView(Base):
     def get(self, request):
         equipamentos = erp.equipamentos()

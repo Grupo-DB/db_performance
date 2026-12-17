@@ -4,6 +4,7 @@ from . import views
 
 urlpatterns = [
     path('mural/', views.MuralView.as_view()),
+    path('mural/versao/', views.VersaoMuralView.as_view()),
     path('equipamentos/<int:cod>/', views.EquipamentoView.as_view()),
     path('equipamentos/<int:cod>/situacao/', views.SituacaoView.as_view()),
     path('equipamentos/<int:cod>/vinculos/', views.VinculosView.as_view()),

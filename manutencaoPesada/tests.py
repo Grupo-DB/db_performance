@@ -81,6 +81,19 @@ class ApiTests(APITestCase):
         self.assertIn('situacao_nome', e10['os_abertas'][0])
         self.assertTrue(r.data['pode_editar'])
 
+    def test_versao_muda_quando_marca(self, *_):
+        self.client.force_authenticate(self.leitor)
+        v1 = self.client.get('/manutencaoPesada/mural/versao/').data['versao']
+        self.assertEqual(self.client.get('/manutencaoPesada/mural/versao/').data['versao'], v1)
+        self.client.force_authenticate(self.editor)
+        self.client.put('/manutencaoPesada/equipamentos/10/situacao/', {'situacao': 'PARADO', 'problema': 'x'}, format='json')
+        v2 = self.client.get('/manutencaoPesada/mural/versao/').data['versao']
+        self.assertNotEqual(v1, v2)
+        self.client.put('/manutencaoPesada/equipamentos/10/situacao/', {'situacao': 'OPERANDO', 'problema': ''}, format='json')
+        self.assertNotEqual(self.client.get('/manutencaoPesada/mural/versao/').data['versao'], v2)
+        self.client.force_authenticate(self.fora)
+        self.assertEqual(self.client.get('/manutencaoPesada/mural/versao/').status_code, 403)
+
     def test_situacao_vinculo_e_historico(self, *_):
         self.client.force_authenticate(self.editor)
         r = self.client.put('/manutencaoPesada/equipamentos/10/situacao/', {'situacao': 'PARADO', 'problema': ''}, format='json')
