@@ -43,6 +43,21 @@ class SuprimentosGruposTests(TestCase):
             pode = _almox_acesso(self._req(grupo), editar=True) is None
             self.assertEqual(pode, grupo == 'comprasGestor', grupo)
 
+    def test_editor_17_12(self):
+        """comprasEditor (Giovana): Almoxarifado, Catálogo, Itens Críticos e Posição; altera nelas, não no Insumos."""
+        import importlib
+        from django.apps import apps
+        importlib.import_module('catalogos.migrations.0029_grupo_editor').criar(apps, None)
+        self.assertTrue(Group.objects.filter(name='comprasEditor').exists())
+        req = self._req('comprasEditor')
+        for tela in ('visao', 'catalogo', 'criticos', 'posicao'):
+            self.assertIsNone(_almox_acesso(req, tela=tela), tela)
+        for tela in ('indicadores', 'insumos', 'pecas'):
+            self.assertIsNotNone(_almox_acesso(req, tela=tela), tela)
+        self.assertIsNone(_almox_acesso(req, editar=True))
+        self.assertIsNotNone(_almox_acesso(req, editar=True, tela='insumos'))
+        self.assertIsNone(_almox_acesso(self._req('comprasGestor'), editar=True, tela='insumos'))
+
     def test_foto_vale_para_quem_tem_qualquer_tela(self):
         self.assertIsNone(_almox_acesso(self._req('comprasPesada')))
         self.assertIsNotNone(_almox_acesso(self._req('outroGrupo')))

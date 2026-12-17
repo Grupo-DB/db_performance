@@ -764,22 +764,23 @@ def serve_catalogo_pdf_inline(request, pk):
 # Espelho no front: src/app/pages/catalogos/suprimentos-grupos.ts. Grupos criados na migration 0014.
 _GRUPOS_SUPRIMENTOS_BASE = {'Admin', 'Master', 'comprasGestor', 'comprasClientes', 'comprasCliente'}
 GRUPOS_SUPRIMENTOS_TELA = {
-    'visao': _GRUPOS_SUPRIMENTOS_BASE | {'comprasComprador', 'comprasAlmoxarife'},
+    'visao': _GRUPOS_SUPRIMENTOS_BASE | {'comprasEditor', 'comprasComprador', 'comprasAlmoxarife'},
     'indicadores': set(_GRUPOS_SUPRIMENTOS_BASE),
-    'catalogo': _GRUPOS_SUPRIMENTOS_BASE | {'comprasComprador', 'comprasAlmoxarife', 'comprasPesada'},
+    'catalogo': _GRUPOS_SUPRIMENTOS_BASE | {'comprasEditor', 'comprasComprador', 'comprasAlmoxarife', 'comprasPesada'},
     'insumos': _GRUPOS_SUPRIMENTOS_BASE | {'comprasComprador'},
     # 26/11/2026: Peças da Oficina — o chefe da oficina pede peças pelo catálogo do fabricante.
     'pecas': _GRUPOS_SUPRIMENTOS_BASE | {'comprasComprador', 'comprasOficina'},
     # 08/12/2026: Itens críticos (as planilhas de acompanhamento do almoxarifado).
-    'criticos': _GRUPOS_SUPRIMENTOS_BASE | {'comprasComprador', 'comprasAlmoxarife'},
+    'criticos': _GRUPOS_SUPRIMENTOS_BASE | {'comprasEditor', 'comprasComprador', 'comprasAlmoxarife'},
     # 09/12/2026: Posição do Estoque (relatório 02.1 do SGA).
-    'posicao': _GRUPOS_SUPRIMENTOS_BASE | {'comprasComprador', 'comprasAlmoxarife'},
+    'posicao': _GRUPOS_SUPRIMENTOS_BASE | {'comprasEditor', 'comprasComprador', 'comprasAlmoxarife'},
 }
 # Qualquer tela (ex.: foto do item, usada na Visão Geral, no Catálogo e nos Insumos). O chefe de setor
 # (26/11/2026) entra aqui só pela foto: o Insumos dele passa por _insumos_contexto (só os painéis dele).
 GRUPOS_ALMOXARIFADO = set().union(*GRUPOS_SUPRIMENTOS_TELA.values()) | {'comprasChefeSetor'}
 # Quem altera estoque mínimo e prazo de atenção (o resto só consulta).
-GRUPOS_ALMOXARIFADO_EDITAR = {'Admin', 'Master', 'comprasGestor'}
+# 17/12/2026: comprasEditor (Giovana) vê só Almoxarifado, Catálogo, Itens Críticos e Posição do Estoque e altera nelas.
+GRUPOS_ALMOXARIFADO_EDITAR = {'Admin', 'Master', 'comprasGestor', 'comprasEditor'}
 
 
 def _almox_acesso(request, editar=False, tela=None):
@@ -789,6 +790,9 @@ def _almox_acesso(request, editar=False, tela=None):
         return Response({'erro': 'Não autenticado.'}, status=status.HTTP_401_UNAUTHORIZED)
     if editar:
         grupos = GRUPOS_ALMOXARIFADO_EDITAR
+        # 17/12/2026: quem edita só algumas telas (comprasEditor) não altera as que não vê (ex.: Insumos).
+        if tela and not (user.is_superuser or user.groups.filter(name__in=GRUPOS_SUPRIMENTOS_TELA[tela]).exists()):
+            return Response({'erro': 'Sem acesso a esta tela do Suprimentos.'}, status=status.HTTP_403_FORBIDDEN)
     else:
         grupos = GRUPOS_SUPRIMENTOS_TELA[tela] if tela else GRUPOS_ALMOXARIFADO
     if not (user.is_superuser or user.groups.filter(name__in=grupos).exists()):
@@ -1265,9 +1269,9 @@ def almoxarifado_insumos_setores(request):
     gestor = _almox_pode_editar(request.user) if request.user.is_authenticated else False
     if request.method == 'GET':
         if not (gestor or (request.user.is_authenticated and request.user.paineis_insumos_setor.exists())):
-            return _almox_acesso(request, editar=True)
+            return _almox_acesso(request, editar=True, tela='insumos')
         return Response([almox_insumos.setor_dict(p) for p in almox_insumos.paineis_visiveis(request.user, gestor)])
-    if (erro := _almox_acesso(request, editar=True)):
+    if (erro := _almox_acesso(request, editar=True, tela='insumos')):
         return erro
     filial, erro = _almox_filial(request.data.get('filial'))
     if erro:
@@ -1285,7 +1289,7 @@ def almoxarifado_insumos_setor(request, pk):
     from . import almox_insumos
     from .models import PainelInsumosSetor
 
-    if (erro := _almox_acesso(request, editar=True)):
+    if (erro := _almox_acesso(request, editar=True, tela='insumos')):
         return erro
     p = PainelInsumosSetor.objects.filter(pk=pk).first()
     if p is None:
@@ -1312,7 +1316,7 @@ def almoxarifado_insumos_usuarios(request):
     from django.db.models import Q
     from . import almox_insumos
 
-    if (erro := _almox_acesso(request, editar=True)):
+    if (erro := _almox_acesso(request, editar=True, tela='insumos')):
         return erro
     # 26/11/2026: aparece o nome do colaborador (cadastro de Pessoas), não o login.
     qs = User.objects.filter(is_active=True).select_related('colaborador')
