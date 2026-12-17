@@ -290,3 +290,52 @@ class FotoTests(APITestCase):
         r = self.client.delete('/manutencaoPesada/equipamentos/11/foto/')
         self.assertEqual(r.data['origem'], 'sga')
         self.assertFalse(FotoEquipamento.objects.exists())
+
+
+class ParadoPorOsTests(TestCase):
+    """17/12/2026: OS Aberta nos últimos 30 dias deixa o equipamento parado (calculado)."""
+
+    def test_so_aberta_recente(self):
+        from datetime import datetime
+        from . import regras
+        agora = datetime(2026, 12, 17, 15, 0)
+        ativas = [
+            {'os': 1, 'situacao': 2, 'aberta_em': datetime(2022, 1, 3), 'titulo': 'velha'},
+            {'os': 2, 'situacao': 3, 'aberta_em': datetime(2026, 12, 10), 'titulo': 'suspensa'},
+            {'os': 3, 'situacao': 0, 'aberta_em': None, 'titulo': 'pendente'},
+        ]
+        self.assertIsNone(regras.os_que_para(ativas, agora))
+        ativas.append({'os': 4, 'situacao': 2, 'aberta_em': '2026-12-01T08:00:00', 'titulo': 'FREIO'})
+        ativas.append({'os': 5, 'situacao': 2, 'aberta_em': datetime(2026, 12, 16, 9, 0), 'titulo': 'TURBO'})
+        o = regras.os_que_para(ativas, agora)
+        # vale a que parou primeiro (a 4, de 01/12), e as duas contam
+        self.assertEqual((o['os'], o['titulo'], o['n_os'], o['desde']), (4, 'FREIO', 2, datetime(2026, 12, 1, 8, 0)))
+
+    def test_desde_vem_da_observacao(self):
+        from datetime import datetime
+        from . import regras
+        agora = datetime(2026, 12, 17, 15, 0)
+        ativas = [{'os': 144063, 'situacao': 2, 'aberta_em': datetime(2026, 12, 1, 14, 0), 'titulo': 'CONSERTO TROCADOR DE CALOR',
+                   'descricao': 'CONTINUACAO DA OS 142760 DE 10/11/2026'},
+                  {'os': 143180, 'situacao': 2, 'aberta_em': datetime(2026, 11, 17), 'titulo': 'X', 'descricao': ''}]
+        o = regras.os_que_para(ativas, agora)
+        self.assertEqual((o['os'], o['desde'], o['desde_observacao'], o['continuacao_de']),
+                         (144063, datetime(2026, 11, 10), True, 142760))
+        # data depois da abertura ou absurda não vale
+        self.assertIsNone(regras.data_na_observacao('peça chega 20/12/2026', datetime(2026, 12, 1)))
+        self.assertIsNone(regras.data_na_observacao('31/02/2026', datetime(2026, 12, 1)))
+        self.assertEqual(regras.data_na_observacao('desde 5/11/26', datetime(2026, 12, 1)), datetime(2026, 11, 5))
+
+    def test_aplica_sobre_operando_e_restricao_mas_nao_sobre_parado(self):
+        from datetime import datetime
+        from . import regras
+        from .models import OPERANDO, PARADO, RESTRICAO
+        os_ = {'os': 5, 'aberta_em': datetime(2026, 12, 16), 'desde': datetime(2026, 12, 10), 'titulo': 'TURBO', 'tipo_nome': 'Corretiva'}
+        for manual in (OPERANDO, RESTRICAO):
+            s = regras.aplicar_os({'situacao': manual, 'problema': '', 'desde': None}, os_, 'Fora de operação')
+            self.assertEqual((s['situacao'], s['situacao_manual'], s['problema']), (PARADO, manual, 'OS 5 aberta no SGA: TURBO'))
+            self.assertEqual((s['parado_por_os']['os'], s['desde']), (5, datetime(2026, 12, 10)))
+        s = regras.aplicar_os({'situacao': PARADO, 'problema': 'motor', 'desde': None}, os_, 'Fora de operação')
+        self.assertEqual((s['problema'], s['parado_por_os']), ('motor', None))
+        s = regras.aplicar_os({'situacao': OPERANDO, 'problema': ''}, None, 'Fora de operação')
+        self.assertEqual((s['situacao'], s['parado_por_os']), (OPERANDO, None))

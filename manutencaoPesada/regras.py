@@ -151,3 +151,75 @@ def disponibilidade(historico: list[tuple], agora, dias: int = 30) -> dict:
     return {'percentual': round(100 * (1 - parado / total), 1) if total else None, 'dias': dias,
             'horas_parado': round(parado / 3600, 1),
             'registro_desde': eventos[0][0] if eventos else None}
+
+
+# ── Parado por OS aberta (17/12/2026, pedido do Gustavo: "se tiver OS aberta, considerar ele parado") ──
+# Só OS na situação Aberta (MANSIT 2) aberta nos últimos DIAS_OS_PARADO dias: há OS esquecidas abertas desde
+# 2022 (60 dos 164 VEC ficariam parados). É calculado, não gravado: encerrou a OS no SGA, volta a operar.
+# Parado marcado à mão no Manager continua valendo; restrição + OS aberta vira parado.
+DIAS_OS_PARADO = 30
+
+
+def _quando(v):
+    from datetime import datetime
+    if v is None or v == '':
+        return None
+    if isinstance(v, datetime):
+        return v.replace(tzinfo=None)
+    try:
+        return datetime.fromisoformat(str(v)[:19])
+    except ValueError:
+        return None
+
+
+def data_na_observacao(texto: str | None, limite=None):
+    """Data que a manutenção escreve na observação da OS ("CONTINUACAO DA OS 142760 DE 10/11/2026"): é quando
+    o equipamento parou de fato. A mais antiga válida, até `limite` (a abertura) e no máximo 2 anos antes."""
+    import re
+    from datetime import datetime, timedelta
+    achadas = []
+    for d, m, a in re.findall(r'(?<!\d)(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})(?!\d)', texto or ''):
+        ano = int(a) + (2000 if len(a) == 2 else 0)
+        try:
+            dt = datetime(ano, int(m), int(d))
+        except ValueError:
+            continue
+        if limite and (dt > limite or dt < limite - timedelta(days=730)):
+            continue
+        achadas.append(dt)
+    return min(achadas) if achadas else None
+
+
+def os_que_para(ativas: list[dict], agora) -> dict | None:
+    """OS Aberta (aberta até DIAS_OS_PARADO dias atrás) que deixa o equipamento parado, ou None.
+    Com várias, vale a que parou primeiro; o "desde" é a data da observação ou, sem ela, a abertura."""
+    import re
+    agora = agora.replace(tzinfo=None)
+    candidatas = []
+    for o in ativas or []:
+        if o.get('situacao') != 2:
+            continue
+        aberta = _quando(o.get('aberta_em'))
+        if not aberta or (agora - aberta).days > DIAS_OS_PARADO:
+            continue
+        obs = (o.get('descricao') or '').strip()
+        data_obs = data_na_observacao(obs, aberta)
+        cont = re.search(r'\bOS\s*(?:N[º°O.]?\s*)?(\d{4,7})', obs, re.I)
+        candidatas.append({'os': o['os'], 'aberta_em': aberta, 'desde': data_obs or aberta,
+                           'desde_observacao': bool(data_obs), 'observacao': obs,
+                           'continuacao_de': int(cont.group(1)) if cont and 'CONTINUA' in obs.upper() else None,
+                           'titulo': (o.get('titulo') or '').strip(), 'tipo_nome': o.get('tipo_nome') or ''})
+    if not candidatas:
+        return None
+    escolhida = min(candidatas, key=lambda c: (c['desde'], c['os']))
+    return {**escolhida, 'n_os': len(candidatas)}
+
+
+def aplicar_os(sit: dict, os_aberta: dict | None, nome_parado: str) -> dict:
+    """Situação que o mural mostra: a do Manager, ou PARADO pela OS aberta no SGA."""
+    if not os_aberta or sit.get('situacao') == PARADO:
+        return {**sit, 'parado_por_os': None}
+    texto = f"OS {os_aberta['os']} aberta no SGA" + (f": {os_aberta['titulo']}" if os_aberta['titulo'] else '')
+    return {**sit, 'situacao_manual': sit.get('situacao'), 'situacao': PARADO, 'situacao_nome': nome_parado,
+            'problema': sit.get('problema') or texto, 'desde': os_aberta['desde'],
+            'parado_por_os': os_aberta}

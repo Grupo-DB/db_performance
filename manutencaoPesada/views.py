@@ -5,7 +5,7 @@ Acesso: ver = Admin, Master, ManutencaoPesada, ManutencaoPesadaMural, Manutencao
 editar (situação e vínculos) = Admin, Master, ManutencaoPesada. Grupos criados na migration 0002.
 """
 import io
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from django.core.files.base import ContentFile
 from django.db import transaction
@@ -17,7 +17,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import erp, regras
-from .models import (GRAVIDADES, OPERANDO, PRIVADO, SISTEMAS, SITUACOES, FotoEquipamento, HistoricoSituacao,
+from .models import (GRAVIDADES, OPERANDO, PARADO, PRIVADO, SISTEMAS, SITUACOES, FotoEquipamento, HistoricoSituacao,
                      ProblemaEquipamento, SituacaoEquipamento, VinculoOS)
 
 GRUPOS_VER = ('Admin', 'Master', 'ManutencaoPesada', 'ManutencaoPesadaMural', 'ManutencaoPainel')
@@ -131,6 +131,15 @@ class Base(APIView):
         return next((e for e in erp.equipamentos() if e['cod'] == cod), None)
 
 
+def _assinatura_os() -> str:
+    """Quais equipamentos estão parados por OS aberta (cache de 2 min do painel de OS): a TV troca quando
+    uma OS abre ou fecha no SGA."""
+    eqs = {e['cod'] for e in erp.equipamentos()}
+    agora = datetime.now()
+    pares = sorted((cod, (regras.os_que_para(l, agora) or {}).get('os')) for cod, l in erp.ativas_por_equipamento(eqs).items())
+    return ','.join(f'{c}:{o}' for c, o in pares if o)
+
+
 class VersaoMuralView(APIView):
     """17/12/2026: assinatura barata do que é marcado no Manager (situação, problemas, OS ligadas, fotos).
     O modo TV pergunta a cada 10 s e recarrega o mural na hora quando muda. Não toca o SGA."""
@@ -145,6 +154,7 @@ class VersaoMuralView(APIView):
                                                   a=Count('id', filter=Q(resolvido_em__isnull=True))),
             VinculoOS.objects.aggregate(n=Count('id'), m=Max('id')),
             FotoEquipamento.objects.aggregate(n=Count('id'), m=Max('enviada_em')),
+            {'os': _seguro(_assinatura_os, '')},
         ]
         return Response({'versao': '|'.join(str(sorted(p.items())) for p in partes)})
 
@@ -170,11 +180,12 @@ class MuralView(Base):
         fotos = _fotos(codigos)
 
         out, contagem = [], {k: 0 for k, _ in SITUACOES}
+        agora_os = datetime.now()
         for e in equipamentos:
             s = situacoes.get(e['cod'])
-            sit = _situacao_dict(s)
-            contagem[sit['situacao']] += 1
             ats = ativas.get(e['cod'], [])
+            sit = regras.aplicar_os(_situacao_dict(s), regras.os_que_para(ats, agora_os), NOMES[PARADO])
+            contagem[sit['situacao']] += 1
             vinc = [_resumo_os(resumo_os.get(n), n) for n in vinculos.get(e['cod'], [])]
             out.append({
                 **e, **sit,
@@ -217,7 +228,7 @@ class EquipamentoView(Base):
                       'previsao_retorno': h.previsao_retorno, 'evento': h.evento, 'em': h.em,
                       'usuario': _usuario(h.usuario)}
                      for h in HistoricoSituacao.objects.filter(equipamento=cod).select_related('usuario')[:40]]
-        sit = _situacao_dict(s)
+        sit = regras.aplicar_os(_situacao_dict(s), regras.os_que_para(ativas, datetime.now()), NOMES[PARADO])
         hoje = date.today()
         leituras = _seguro(lambda: erp.leituras_diesel(60), [])
         from combustivel.lubrificacao import horimetros
