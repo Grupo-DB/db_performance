@@ -77,6 +77,8 @@ class ApiTests(APITestCase):
         e10 = next(e for e in r.data['equipamentos'] if e['cod'] == 10)
         self.assertEqual(e10['sugestao']['situacao'], 'PARADO')
         self.assertEqual(e10['os_ativas'], 1)
+        self.assertEqual(len(e10['os_abertas']), 1)
+        self.assertIn('situacao_nome', e10['os_abertas'][0])
         self.assertTrue(r.data['pode_editar'])
 
     def test_situacao_vinculo_e_historico(self, *_):

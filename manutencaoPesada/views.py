@@ -160,6 +160,8 @@ class MuralView(Base):
             out.append({
                 **e, **sit,
                 'os_ativas': len(ats),
+                # 17/12/2026: as próprias OS abertas (o modo TV mostra o número no ladrilho de quem está operando)
+                'os_abertas': [_resumo_os(o, o['os']) for o in sorted(ats, key=lambda o: o['os'], reverse=True)[:5]],
                 'corretivas_ativas': sum(1 for o in ats if o['tipo'] in ('C', 'R')),
                 'vinculadas': vinc,
                 'vinculadas_resolvidas': sit['situacao'] != OPERANDO and regras.vinculadas_resolvidas(vinc),
