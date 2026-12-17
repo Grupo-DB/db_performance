@@ -1,0 +1,91 @@
+from datetime import date, datetime
+from unittest import mock
+
+from django.contrib.auth.models import Group, User
+from django.test import TestCase
+from rest_framework.test import APIClient
+
+from . import erp, views
+from .models import AcompanhamentoOC
+
+
+def _linha(**kw):
+    base = dict(oc=145000, emitida=datetime(2026, 12, 16, 10, 11), ps='P', aprov=1, fil=3, comprador='JONATAN',
+                fornecedor='CAL CORADASSI LTDA', fantasia='********', cnpj='14.101.044/0001-12', cidade='ALMIRANTE TAMANDARE',
+                uf='PR', cond_pag='45 dias Direto', obs_sga='repor estoque\n\r\n\rate 18/12\n\r', total=26656.0,
+                data_ped=datetime(2026, 12, 16), prent=0, n_itens=1, prent_item=5, base_s=0, base_p=26656.0,
+                eqp=None, n_eqp=0, cc=None, req=None, primeiro='CAL VIRGEM', eqp_nome='VEC-CS-07 - CAMINHAO PIPA',
+                cc_nome='', solicitante='', rec_s=0, rec_p=8092.0, nfs='16513,16513', nfs_pend=None)
+    base.update(kw)
+    return base
+
+
+class ErpTests(TestCase):
+    def test_monta_ordem(self):
+        o = erp._ordem(_linha())
+        self.assertEqual(o['tipo'], 'Item')
+        self.assertEqual(o['pct_recebido'], 30)
+        self.assertEqual(o['nfs'], ['16513'])
+        self.assertEqual(o['previsao'], '2026-12-21')
+        self.assertEqual(o['fantasia'], '')
+        self.assertEqual(o['cidade'], 'Almirante Tamandare/PR')
+        self.assertEqual(o['obs_sga'], 'repor estoque\nate 18/12')
+        self.assertEqual((o['tag'], o['equipamento']), ('VEC-CS-07', 'CAMINHAO PIPA'))
+
+    def test_servico_usa_valor_e_recebido_total(self):
+        o = erp._ordem(_linha(ps='S', base_s=850.0, base_p=1.0, rec_s=850.0, rec_p=0))
+        self.assertEqual((o['tipo'], o['pct_recebido'], o['recebido']), ('Serviço', 100, 850.0))
+
+    def test_sem_prazo_sem_previsao(self):
+        self.assertIsNone(erp._ordem(_linha(prent_item=0, prent=0))['previsao'])
+        self.assertEqual(erp._ordem(_linha(prent_item=0, prent=10))['previsao'], '2026-12-26')
+
+    def test_periodo(self):
+        hoje = date(2026, 12, 17)
+        self.assertEqual(views.periodo({}, hoje), (date(2026, 12, 1), hoje))
+        self.assertEqual(views.periodo({'inicio': '2026-12-10', 'fim': '2026-12-01'}, hoje), (date(2026, 12, 1), date(2026, 12, 10)))
+        ini, fim = views.periodo({'inicio': '2020-01-01', 'fim': '2026-12-17'}, hoje)
+        self.assertEqual((fim - ini).days, views.MAX_DIAS)
+
+
+class ViewTests(TestCase):
+    def setUp(self):
+        self.c = APIClient()
+        self.comprador = User.objects.create_user('ari', password='x')
+        self.comprador.groups.add(Group.objects.get_or_create(name='comprasComprador')[0])
+        self.leitor = User.objects.create_user('cli', password='x')
+        self.leitor.groups.add(Group.objects.get_or_create(name='comprasClientes')[0])
+        self.outro = User.objects.create_user('zé', password='x')
+
+    @mock.patch.object(erp, 'ordens', return_value=[erp._ordem(_linha())])
+    def test_lista_junta_acompanhamento(self, _):
+        AcompanhamentoOC.objects.create(oc=145000, pagamento='BOLETO 28 DD', observacao='ok')
+        self.c.force_authenticate(self.comprador)
+        r = self.c.get('/poscompra/ordens/?inicio=2026-12-01&fim=2026-12-17')
+        self.assertEqual(r.status_code, 200)
+        o = r.data['ordens'][0]
+        self.assertEqual((o['pagamento'], o['observacao']), ('BOLETO 28 DD', 'ok'))
+        self.assertEqual(r.data['compradores'], ['JONATAN'])
+        self.assertTrue(r.data['pode_editar'])
+
+    def test_sem_grupo_nao_ve(self):
+        self.c.force_authenticate(self.outro)
+        self.assertEqual(self.c.get('/poscompra/ordens/').status_code, 403)
+
+    def test_grava_so_o_que_veio(self):
+        self.c.force_authenticate(self.comprador)
+        r = self.c.put('/poscompra/ordens/145000/acompanhamento/', {'pagamento': ' PIX '}, format='json')
+        self.assertEqual(r.status_code, 200)
+        self.c.put('/poscompra/ordens/145000/acompanhamento/', {'observacao': 'chegou metade'}, format='json')
+        a = AcompanhamentoOC.objects.get(oc=145000)
+        self.assertEqual((a.pagamento, a.observacao, a.atualizado_por), ('PIX', 'chegou metade', self.comprador))
+
+    def test_leitor_nao_edita(self):
+        self.c.force_authenticate(self.leitor)
+        r = self.c.put('/poscompra/ordens/145000/acompanhamento/', {'pagamento': 'PIX'}, format='json')
+        self.assertEqual(r.status_code, 403)
+
+    @mock.patch.object(erp, 'ordem', return_value=None)
+    def test_ordem_inexistente(self, _):
+        self.c.force_authenticate(self.comprador)
+        self.assertEqual(self.c.get('/poscompra/ordens/1/').status_code, 404)

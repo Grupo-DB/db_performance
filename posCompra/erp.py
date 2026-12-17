@@ -1,0 +1,211 @@
+"""
+Pós Compra (17/12/2026): ordens de compra emitidas no SGA, para acompanhar entrega, nota e pagamento.
+
+Só leitura do SGA. No SGA a ordem de compra é um PROCESSOCOMPRA com PCOSIT = 1 (0 coleta, 2/3 desclassificada
+ou cancelada, 4 contrato); PCOSITAPROV 0 aguardando aprovação, 1 aprovada, 2 reprovada (fora da lista).
+- Comprador = quem transformou a coleta em ordem (PCOFUNORDEM). PCOCOMPRADOR vem sempre 0.
+- Item válido da ordem: IPCOPCOOC 0 ou igual à própria ordem (o resto é item desclassificado do grupo de cotação).
+- Recebido = notas de entrada REGISTRADAS (NFESIT 1) ligadas aos itens por FATITEMPROCESSOCOMPRA.
+  Nota só pré-lançada (NFESIT 0/3) aparece como "NF pendente", mas não conta como entrega
+  (IPCOQUANTFAT já a soma — ver almoxarifado.py).
+- Previsão de entrega = data do pedido (PCODATAPED) + prazo (maior IPCOPRENT dos itens, senão PCOPRENT).
+  Prazo 0 = sem previsão (mais da metade das ordens).
+- Datas sempre como parâmetro: literal 'AAAA-MM-DD' vira dia/mês nesta base.
+"""
+from datetime import date, datetime, timedelta
+
+from manutencaoOS.erp import ErpIndisponivel, _cacheado, _rows  # noqa: F401
+
+CACHE = 2 * 60
+
+_ITENS_VALIDOS = '(IP.IPCOPCOOC = 0 OR IP.IPCOPCOOC = IP.IPCOPCO)'
+
+_SQL_ORDENS = f"""
+SELECT P.PCOCOD oc, P.PCODATAORDEM emitida, P.PCOPRODSERV ps, P.PCOSITAPROV aprov, P.PCOFIL fil,
+       FO.FUNNOME comprador, F.FORNOME fornecedor, F.FORNOMEFANT fantasia, F.FORCNPJCPF cnpj,
+       C.CIDNOME cidade, UF.ESTUF uf,
+       P.PCODESCPAG cond_pag, CAST(P.PCOOBS AS varchar(4000)) obs_sga, P.PCOTOTAL total,
+       NULLIF(P.PCODATAPED, '18991230') data_ped, P.PCOPRENT prent,
+       IT.n_itens, IT.prent_item, IT.base_s, IT.base_p, IT.eqp, IT.n_eqp, IT.cc, IT.req,
+       PRI.nome primeiro, Q.EQPNOME eqp_nome, CC.CCNOME cc_nome, FR.FUNNOME solicitante,
+       NF.rec_s, NF.rec_p, NF.nfs, NF.nfs_pend
+FROM PROCESSOCOMPRA P
+LEFT JOIN FUNCIONARIO FO ON FO.FUNCOD = P.PCOFUNORDEM
+LEFT JOIN FORNECEDOR F ON F.FORCOD = P.PCOFOR
+LEFT JOIN CIDADE C ON C.CIDCOD = F.FORCIDADE
+LEFT JOIN ESTADO UF ON UF.ESTCOD = C.CIDEST
+OUTER APPLY (
+    SELECT COUNT(*) n_itens, MAX(IP.IPCOPRENT) prent_item,
+           SUM(IP.IPCOTOTAL - IP.IPCOTOTALCANC) base_s, SUM((IP.IPCOQUANT - IP.IPCOQUANTCANC) * IP.IPCOUNIT) base_p,
+           MIN(NULLIF(IP.IPCOEQP, 0)) eqp, COUNT(DISTINCT NULLIF(IP.IPCOEQP, 0)) n_eqp,
+           MIN(NULLIF(IP.IPCOCC, 0)) cc, MIN(NULLIF(IP.IPCOFUNREQ, 0)) req
+    FROM ITEMPROCESSOCOMPRA IP WHERE IP.IPCOPCO = P.PCOCOD AND {_ITENS_VALIDOS}) IT
+OUTER APPLY (
+    SELECT TOP 1 COALESCE(E.ESTQNOME, S.SERVNOME, '') nome
+    FROM ITEMPROCESSOCOMPRA IP
+    LEFT JOIN ESTOQUE E ON E.ESTQCOD = IP.IPCOITEM AND P.PCOPRODSERV = 'P'
+    LEFT JOIN SERVICO S ON S.SERVCOD = IP.IPCOITEM AND P.PCOPRODSERV = 'S'
+    WHERE IP.IPCOPCO = P.PCOCOD AND {_ITENS_VALIDOS} ORDER BY IP.IPCOSEQ) PRI
+LEFT JOIN EQUIPAMENTO Q ON Q.EQPCOD = IT.eqp
+LEFT JOIN CENTROCUSTO CC ON CC.CCCOD = IT.cc
+LEFT JOIN FUNCIONARIO FR ON FR.FUNCOD = IT.req
+OUTER APPLY (
+    SELECT SUM(CASE WHEN N.NFESIT = 1 THEN FA.FIPCOTOTAL ELSE 0 END) rec_s,
+           SUM(CASE WHEN N.NFESIT = 1 THEN FA.FIPCOQUANT * IP.IPCOUNIT ELSE 0 END) rec_p,
+           STRING_AGG(CASE WHEN N.NFESIT = 1 THEN CAST(N.NFENUMNF AS varchar(20)) END, ',') nfs,
+           STRING_AGG(CASE WHEN N.NFESIT IN (0, 3) THEN CAST(N.NFENUMNF AS varchar(20)) END, ',') nfs_pend
+    FROM ITEMPROCESSOCOMPRA IP
+    JOIN FATITEMPROCESSOCOMPRA FA ON FA.FIPCOIPCO = IP.IPCOCOD
+    JOIN ITEMNOTAFISCALENTRADA INFE ON INFE.INFECOD = FA.FIPCOINFE
+    JOIN NOTAFISCALENTRADA N ON N.NFECOD = INFE.INFENFE
+    WHERE IP.IPCOPCO = P.PCOCOD AND {_ITENS_VALIDOS} AND N.NFESIT IN (0, 1, 3)) NF
+WHERE P.PCOSIT = 1 AND P.PCOSITAPROV <> 2 AND {{onde}}
+ORDER BY P.PCOCOD DESC
+"""
+
+_SQL_ITENS = f"""
+SELECT IP.IPCOCOD id, IP.IPCOSEQ seq, IP.IPCOITEM item, COALESCE(E.ESTQNOME, S.SERVNOME, '') nome,
+       IP.IPCOQUANT quant, IP.IPCOQUANTCANC quant_canc, IP.IPCOUNIT unit, IP.IPCOTOTAL total, IP.IPCOTOTALCANC total_canc,
+       IP.IPCOPRENT prent, Q.EQPNOME eqp_nome, CC.CCNOME cc_nome, FR.FUNNOME solicitante,
+       NF.quant_rec, NF.total_rec, NF.nfs, NF.nfs_pend
+FROM ITEMPROCESSOCOMPRA IP
+JOIN PROCESSOCOMPRA P ON P.PCOCOD = IP.IPCOPCO
+LEFT JOIN ESTOQUE E ON E.ESTQCOD = IP.IPCOITEM AND P.PCOPRODSERV = 'P'
+LEFT JOIN SERVICO S ON S.SERVCOD = IP.IPCOITEM AND P.PCOPRODSERV = 'S'
+LEFT JOIN EQUIPAMENTO Q ON Q.EQPCOD = NULLIF(IP.IPCOEQP, 0)
+LEFT JOIN CENTROCUSTO CC ON CC.CCCOD = NULLIF(IP.IPCOCC, 0)
+LEFT JOIN FUNCIONARIO FR ON FR.FUNCOD = NULLIF(IP.IPCOFUNREQ, 0)
+OUTER APPLY (
+    SELECT SUM(CASE WHEN N.NFESIT = 1 THEN FA.FIPCOQUANT ELSE 0 END) quant_rec,
+           SUM(CASE WHEN N.NFESIT = 1 THEN FA.FIPCOTOTAL ELSE 0 END) total_rec,
+           STRING_AGG(CASE WHEN N.NFESIT = 1 THEN CAST(N.NFENUMNF AS varchar(20)) END, ',') nfs,
+           STRING_AGG(CASE WHEN N.NFESIT IN (0, 3) THEN CAST(N.NFENUMNF AS varchar(20)) END, ',') nfs_pend
+    FROM FATITEMPROCESSOCOMPRA FA
+    JOIN ITEMNOTAFISCALENTRADA INFE ON INFE.INFECOD = FA.FIPCOINFE
+    JOIN NOTAFISCALENTRADA N ON N.NFECOD = INFE.INFENFE
+    WHERE FA.FIPCOIPCO = IP.IPCOCOD AND N.NFESIT IN (0, 1, 3)) NF
+WHERE IP.IPCOPCO = :oc AND {_ITENS_VALIDOS}
+ORDER BY IP.IPCOSEQ
+"""
+
+
+def _txt(v) -> str:
+    return ' '.join(str(v or '').replace('\r', '\n').split()) if v is not None else ''
+
+
+def _texto_longo(v) -> str:
+    """Observação do SGA: linhas terminam em \\n\\r; mantém as quebras, tira as vazias."""
+    linhas = [l.strip() for l in str(v or '').replace('\r', '\n').split('\n')]
+    return '\n'.join(l for l in linhas if l)
+
+
+def _f(v) -> float:
+    try:
+        return float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _nfs(texto) -> list[str]:
+    vistos = []
+    for n in str(texto or '').split(','):
+        n = n.strip()
+        if n and n not in vistos:
+            vistos.append(n)
+    return vistos
+
+
+def _tag_e_nome(eqp_nome: str) -> tuple[str, str]:
+    """'VEC-CS-07 - CAMINHAO DE SUPORTE PIPA' → ('VEC-CS-07', 'CAMINHAO DE SUPORTE PIPA')."""
+    nome = _txt(eqp_nome)
+    if ' - ' in nome:
+        tag, resto = nome.split(' - ', 1)
+        if len(tag) <= 20:
+            return tag.strip(), resto.strip()
+    return '', nome
+
+
+def previsao(data_ped, prazo) -> date | None:
+    try:
+        prazo = int(prazo or 0)
+    except (TypeError, ValueError):
+        prazo = 0
+    if not data_ped or prazo <= 0:
+        return None
+    base = data_ped.date() if isinstance(data_ped, datetime) else data_ped
+    return base + timedelta(days=prazo)
+
+
+def _ordem(r: dict) -> dict:
+    servico = (r.get('ps') or '').strip() == 'S'
+    base = _f(r.get('base_s') if servico else r.get('base_p'))
+    rec = _f(r.get('rec_s') if servico else r.get('rec_p'))
+    tag, eqp = _tag_e_nome(r.get('eqp_nome'))
+    prazo = r.get('prent_item') or r.get('prent')
+    prev = previsao(r.get('data_ped'), prazo if (prazo or 0) > 0 else r.get('prent'))
+    return {
+        'oc': int(r['oc']),
+        'emitida': r['emitida'].isoformat() if r.get('emitida') else None,
+        'tipo': 'Serviço' if servico else 'Item',
+        'aprovada': int(r.get('aprov') or 0) == 1,
+        'filial': r.get('fil'),
+        'comprador': _txt(r.get('comprador')),
+        'fornecedor': _txt(r.get('fornecedor')),
+        # Fantasia só quando tem letra e não repete a razão social ("********" existe no cadastro).
+        'fantasia': (lambda f: f if any(ch.isalpha() for ch in f) and f != _txt(r.get('fornecedor')) else '')(_txt(r.get('fantasia'))),
+        'cnpj': _txt(r.get('cnpj')),
+        'cidade': '/'.join(x for x in (_txt(r.get('cidade')).title(), _txt(r.get('uf'))) if x),
+        'cond_pagamento': _txt(r.get('cond_pag')),
+        'obs_sga': _texto_longo(r.get('obs_sga')),
+        'total': round(_f(r.get('total')) or base, 2),
+        'base': round(base, 2),
+        'recebido': round(min(rec, base) if base else rec, 2),
+        'pct_recebido': (100 if base and rec >= base - 0.005 else int(rec / base * 100)) if base else 0,
+        'previsao': prev.isoformat() if prev else None,
+        'n_itens': int(r.get('n_itens') or 0),
+        'descricao': _txt(r.get('primeiro')),
+        'tag': tag,
+        'equipamento': eqp,
+        'n_equipamentos': int(r.get('n_eqp') or 0),
+        'centro_custo': _txt(r.get('cc_nome')),
+        'solicitante': _txt(r.get('solicitante')),
+        'nfs': _nfs(r.get('nfs')),
+        'nfs_pendentes': _nfs(r.get('nfs_pend')),
+    }
+
+
+def ordens(inicio: date, fim: date) -> list[dict]:
+    """Ordens emitidas no período (PCODATAORDEM)."""
+    ini = datetime.combine(inicio, datetime.min.time())
+    fim_ = datetime.combine(fim + timedelta(days=1), datetime.min.time())
+
+    def buscar():
+        sql = _SQL_ORDENS.format(onde='P.PCODATAORDEM >= :ini AND P.PCODATAORDEM < :fim')
+        return [_ordem(r) for r in _rows(sql, ini=ini, fim=fim_)]
+    return _cacheado(f'poscompra:ordens:{inicio.isoformat()}:{fim.isoformat()}', CACHE, buscar)
+
+
+def ordem(oc: int) -> dict | None:
+    """Uma ordem (qualquer data) com os itens."""
+    cab = _rows(_SQL_ORDENS.format(onde='P.PCOCOD = :oc'), oc=int(oc))
+    if not cab:
+        return None
+    o = _ordem(cab[0])
+    servico = o['tipo'] == 'Serviço'
+    itens = []
+    for r in _rows(_SQL_ITENS, oc=int(oc)):
+        quant = _f(r['quant']) - _f(r['quant_canc'])
+        total = (_f(r['total']) - _f(r['total_canc'])) if servico else quant * _f(r['unit'])
+        tag, eqp = _tag_e_nome(r.get('eqp_nome'))
+        itens.append({
+            'id': r['id'], 'seq': r['seq'], 'codigo': r['item'], 'nome': _txt(r['nome']),
+            'quant': quant, 'quant_cancelada': _f(r['quant_canc']), 'unit': round(_f(r['unit']), 4),
+            'total': round(total, 2),
+            'quant_recebida': _f(r['quant_rec']), 'total_recebido': round(_f(r['total_rec']), 2),
+            'previsao': (lambda p: p.isoformat() if p else None)(previsao(cab[0].get('data_ped'), r.get('prent'))),
+            'tag': tag, 'equipamento': eqp, 'centro_custo': _txt(r.get('cc_nome')),
+            'solicitante': _txt(r.get('solicitante')),
+            'nfs': _nfs(r.get('nfs')), 'nfs_pendentes': _nfs(r.get('nfs_pend')),
+        })
+    o['itens'] = itens
+    return o
