@@ -43,3 +43,4 @@ def kanban_prazos_do_dia():
 # Celery só descobre tasks.py: as rotinas de outros módulos do app entram registradas por aqui.
 from . import avisos_suprimentos  # noqa: E402,F401
 from . import avisos_comercial  # noqa: E402,F401
+from . import avisos_qualidade  # noqa: E402,F401
