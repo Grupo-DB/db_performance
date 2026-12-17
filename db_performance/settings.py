@@ -388,6 +388,11 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'push.avisos_suprimentos.compras_atrasadas',
         'schedule': crontab(hour=10, minute=10, day_of_week='mon-fri'),
     },
+    # Push — Qualidade: um push por rompimento de hoje (e fim da cura), 07:20 e 13:20 de Brasília.
+    'push-qualidade-rompimentos': {
+        'task': 'push.avisos_qualidade.rompimentos_do_dia',
+        'schedule': crontab(hour='10,16', minute=20),
+    },
     # Push — UniDB: turmas que começam amanhã, 17:00 de Brasília.
     'push-unidb-turmas-amanha': {
         'task': 'push.avisos_unidb.turmas_de_amanha',
