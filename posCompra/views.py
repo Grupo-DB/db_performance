@@ -142,3 +142,145 @@ class AcompanhamentoView(Base):
         return Response({'oc': oc, **_acomp_dict(a)})
 
     patch = put
+
+
+# ── Material enviado para conserto (18/12/2026) ──
+from .models import MaterialConserto  # noqa: E402
+
+_SITS = dict(MaterialConserto.SITUACOES)
+
+
+def _conserto_dict(c: MaterialConserto, ocs: dict) -> dict:
+    return {
+        'id': c.id, 'oc': c.oc, 'oc_ok': (c.oc in ocs) if c.oc else None, 'oc_info': ocs.get(c.oc) if c.oc else None,
+        'codigo': c.codigo, 'nome': c.nome, 'comprador': c.comprador, 'fornecedor': c.fornecedor,
+        'data_envio': c.data_envio, 'situacao': c.situacao, 'situacao_nome': _SITS.get(c.situacao, c.situacao),
+        'previsao': c.previsao, 'pagamento': c.pagamento, 'observacao': c.observacao, 'recebido_em': c.recebido_em,
+        'criado_por': _usuario(c.criado_por), 'criado_em': c.criado_em,
+        'atualizado_por': _usuario(c.atualizado_por), 'atualizado_em': c.atualizado_em,
+    }
+
+
+def _ocs_do_sga(ocs) -> dict:
+    """Conferir a OC é extra: SGA fora do ar não derruba a lista (oc_ok vira None)."""
+    try:
+        return erp.ordens_existentes(ocs)
+    except erp.ErpIndisponivel:
+        return None
+
+
+def _data_ou_erro(bruto, campo):
+    bruto = str(bruto or '').strip()[:10]
+    if not bruto:
+        return None, None
+    try:
+        d = date.fromisoformat(bruto)
+    except ValueError:
+        return None, f'{campo}: data inválida (use AAAA-MM-DD).'
+    if not (2000 <= d.year <= 2100):
+        return None, f'{campo}: data fora do intervalo.'
+    return d, None
+
+
+def _aplicar_conserto(c: MaterialConserto, dados) -> str | None:
+    """Grava só os campos que vieram. Devolve a mensagem de erro, se houver."""
+    for campo, tam in (('codigo', 30), ('nome', 200), ('comprador', 80), ('fornecedor', 200), ('pagamento', 120)):
+        if campo in dados:
+            setattr(c, campo, str(dados.get(campo) or '').strip()[:tam])
+    if 'observacao' in dados:
+        c.observacao = str(dados.get('observacao') or '').strip()[:2000]
+    if 'oc' in dados:
+        bruto = ''.join(ch for ch in str(dados.get('oc') or '') if ch.isdigit())[:9]
+        c.oc = int(bruto) if bruto else None
+    for campo, rot in (('data_envio', 'Data de envio'), ('previsao', 'Previsão de recebimento')):
+        if campo in dados:
+            d, erro = _data_ou_erro(dados.get(campo), rot)
+            if erro:
+                return erro
+            setattr(c, campo, d)
+    if 'situacao' in dados:
+        sit = str(dados.get('situacao') or '')
+        if sit not in _SITS:
+            return 'Situação inválida.'
+        if sit == MaterialConserto.RECEBIDO and c.situacao != sit:
+            c.recebido_em = date.today()
+        elif sit != MaterialConserto.RECEBIDO:
+            c.recebido_em = None
+        c.situacao = sit
+    if not (c.nome or '').strip():
+        c.nome = c.codigo or ''
+    if not c.nome:
+        return 'Informe o código ou o nome do item.'
+    return None
+
+
+class ConsertosView(Base):
+    """GET: os em aberto (?todos=1 inclui os recebidos). POST: inclui."""
+
+    def get(self, request):
+        qs = MaterialConserto.objects.select_related('criado_por', 'atualizado_por')
+        if request.query_params.get('todos') not in ('1', 'true'):
+            qs = qs.exclude(situacao=MaterialConserto.RECEBIDO)
+        lista = list(qs[:2000])
+        ocs = _ocs_do_sga([c.oc for c in lista if c.oc])
+        return Response({
+            'itens': [_conserto_dict(c, ocs or {}) | ({'oc_ok': None} if ocs is None and c.oc else {}) for c in lista],
+            'sga_ok': ocs is not None,
+            'compradores': sorted({c.comprador for c in lista if c.comprador}),
+            'pode_editar': _no_grupo(request.user, GRUPOS_EDITAR),
+        })
+
+    def post(self, request):
+        if not _no_grupo(request.user, GRUPOS_EDITAR):
+            return Response({'detail': 'Você pode consultar, mas não alterar o Pós Compra.'}, status=403)
+        c = MaterialConserto(criado_por=request.user, atualizado_por=request.user)
+        erro = _aplicar_conserto(c, request.data or {})
+        if erro:
+            return Response({'detail': erro}, status=400)
+        c.save()
+        return Response(_conserto_dict(c, _ocs_do_sga([c.oc]) or {}), status=201)
+
+
+class ConsertoView(Base):
+    def _pegar(self, pk):
+        return MaterialConserto.objects.select_related('criado_por', 'atualizado_por').filter(pk=pk).first()
+
+    def patch(self, request, pk: int):
+        if not _no_grupo(request.user, GRUPOS_EDITAR):
+            return Response({'detail': 'Você pode consultar, mas não alterar o Pós Compra.'}, status=403)
+        c = self._pegar(pk)
+        if not c:
+            return Response({'detail': 'Material não encontrado.'}, status=404)
+        erro = _aplicar_conserto(c, request.data or {})
+        if erro:
+            return Response({'detail': erro}, status=400)
+        c.atualizado_por = request.user
+        c.save()
+        return Response(_conserto_dict(c, _ocs_do_sga([c.oc]) or {}))
+
+    put = patch
+
+    def delete(self, request, pk: int):
+        if not _no_grupo(request.user, GRUPOS_EDITAR):
+            return Response({'detail': 'Você pode consultar, mas não alterar o Pós Compra.'}, status=403)
+        MaterialConserto.objects.filter(pk=pk).delete()
+        return Response(status=204)
+
+
+class ConferirOcView(Base):
+    """GET ?oc=123: a OC existe no SGA? Devolve fornecedor e comprador para preencher o formulário."""
+
+    def get(self, request):
+        bruto = ''.join(ch for ch in str(request.query_params.get('oc') or '') if ch.isdigit())[:9]
+        if not bruto:
+            return Response({'detail': 'Informe o número da OC.'}, status=400)
+        info = erp.ordens_existentes([int(bruto)]).get(int(bruto))
+        return Response({'oc': int(bruto), 'existe': bool(info), **(info or {})})
+
+
+class ItemSgaView(Base):
+    def get(self, request, codigo: int):
+        it = erp.item_sga(codigo)
+        if not it:
+            return Response({'detail': f'Item {codigo} não encontrado no SGA.'}, status=404)
+        return Response(it)

@@ -170,3 +170,57 @@ class IntegracaoAlmoxTests(TestCase):
         integracao.aplicar(dados, hoje=date(2026, 12, 18))
         c = dados['compras'][0]
         self.assertEqual((c['previsao'], c['atrasada'], c['detalhe']), ('2026-12-30', False, 'entrega parcial'))
+
+
+class ConsertoTests(TestCase):
+    """18/12/2026: material enviado para conserto."""
+
+    def setUp(self):
+        self.u = User.objects.create_user('comp', password='x')
+        self.u.groups.add(Group.objects.create(name='comprasComprador'))
+        self.leitor = User.objects.create_user('leitor', password='x')
+        self.leitor.groups.add(Group.objects.create(name='comprasClientes'))
+        self.c = APIClient()
+        self.c.force_authenticate(self.u)
+        p = mock.patch.object(erp, 'ordens_existentes', side_effect=lambda ocs: {
+            o: {'fornecedor': 'HIDRAUSUL', 'comprador': 'JESSE'} for o in ocs if o == 145137})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_inclui_edita_recebe_e_exclui(self):
+        r = self.c.post('/poscompra/consertos/', {'codigo': '28149', 'nome': 'MOTOR 15CV', 'fornecedor': 'REBOB OESTE',
+                                                   'data_envio': '2026-12-05', 'previsao': '2026-12-20', 'oc': '145137'},
+                        format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual((r.json()['situacao'], r.json()['oc_ok']), ('enviado', True))
+        pk = r.json()['id']
+        r = self.c.patch(f'/poscompra/consertos/{pk}/', {'situacao': 'servico', 'oc': '99'}, format='json')
+        self.assertEqual((r.json()['situacao_nome'], r.json()['oc'], r.json()['oc_ok']), ('Realizando serviço', 99, False))
+        r = self.c.patch(f'/poscompra/consertos/{pk}/', {'situacao': 'recebido'}, format='json')
+        self.assertEqual(r.json()['recebido_em'], date.today().isoformat())
+        self.assertEqual(self.c.get('/poscompra/consertos/').json()['itens'], [])
+        self.assertEqual(len(self.c.get('/poscompra/consertos/?todos=1').json()['itens']), 1)
+        self.assertEqual(self.c.delete(f'/poscompra/consertos/{pk}/').status_code, 204)
+
+    def test_validacoes(self):
+        self.assertEqual(self.c.post('/poscompra/consertos/', {'fornecedor': 'X'}, format='json').status_code, 400)
+        self.assertEqual(self.c.post('/poscompra/consertos/', {'nome': 'A', 'previsao': '20/12/26'}, format='json').status_code, 400)
+        self.assertEqual(self.c.post('/poscompra/consertos/', {'nome': 'A', 'situacao': 'xx'}, format='json').status_code, 400)
+        r = self.c.post('/poscompra/consertos/', {'codigo': 'P-1'}, format='json')
+        self.assertEqual((r.status_code, r.json()['nome']), (201, 'P-1'))
+
+    def test_leitor_nao_altera(self):
+        c = APIClient()
+        c.force_authenticate(self.leitor)
+        self.assertEqual(c.get('/poscompra/consertos/').status_code, 200)
+        self.assertEqual(c.post('/poscompra/consertos/', {'nome': 'A'}, format='json').status_code, 403)
+
+    def test_sga_fora_nao_derruba_lista(self):
+        self.c.post('/poscompra/consertos/', {'nome': 'A', 'oc': '145137'}, format='json')
+        with mock.patch.object(erp, 'ordens_existentes', side_effect=erp.ErpIndisponivel('x')):
+            r = self.c.get('/poscompra/consertos/').json()
+        self.assertEqual((r['sga_ok'], r['itens'][0]['oc_ok']), (False, None))
+
+    def test_conferir_oc(self):
+        self.assertEqual(self.c.get('/poscompra/conferir-oc/?oc=145137').json()['fornecedor'], 'HIDRAUSUL')
+        self.assertFalse(self.c.get('/poscompra/conferir-oc/?oc=1').json()['existe'])

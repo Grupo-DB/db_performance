@@ -20,3 +20,37 @@ class AcompanhamentoOC(models.Model):
 
     def __str__(self):
         return f'OC {self.oc}'
+
+
+class MaterialConserto(models.Model):
+    """18/12/2026: material enviado ao fornecedor para conserto (motor, bomba, redutor...). Cadastro do Manager;
+    a ordem de compra do SGA é opcional e só se liga pelo número."""
+    ENVIADO, ORCAMENTO, SERVICO, RETORNANDO, RECEBIDO = 'enviado', 'orcamento', 'servico', 'retornando', 'recebido'
+    SITUACOES = [(ENVIADO, 'Enviado ao fornecedor'), (ORCAMENTO, 'Aguardando orçamento'),
+                 (SERVICO, 'Realizando serviço'), (RETORNANDO, 'Retornando'), (RECEBIDO, 'Recebido')]
+
+    oc = models.PositiveIntegerField(null=True, blank=True, db_index=True)
+    codigo = models.CharField(max_length=30, blank=True, default='')
+    nome = models.CharField(max_length=200)
+    comprador = models.CharField(max_length=80, blank=True, default='')
+    fornecedor = models.CharField(max_length=200, blank=True, default='')
+    data_envio = models.DateField(null=True, blank=True)
+    situacao = models.CharField(max_length=12, choices=SITUACOES, default=ENVIADO)
+    previsao = models.DateField(null=True, blank=True)
+    pagamento = models.CharField(max_length=120, blank=True, default='')
+    observacao = models.TextField(blank=True, default='')
+    recebido_em = models.DateField(null=True, blank=True)
+    criado_por = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name='+')
+    criado_em = models.DateTimeField(auto_now_add=True)
+    atualizado_por = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                       related_name='+')
+    atualizado_em = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-data_envio', '-id']
+        verbose_name = 'material em conserto'
+        verbose_name_plural = 'materiais em conserto'
+
+    def __str__(self):
+        return f'{self.codigo} {self.nome}'.strip()

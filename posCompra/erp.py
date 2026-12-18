@@ -297,3 +297,24 @@ def ordem(oc: int) -> dict | None:
     _resumir_aprovacao([o], _rows(_SQL_APROV_RESUMO.format(onde='P.PCOCOD = :oc'), oc=int(oc)))
     o['aprovacoes'] = aprovacoes(oc)
     return o
+
+
+# ── Material em conserto (18/12/2026): só confere a OC digitada e busca o nome do item ──
+def ordens_existentes(ocs) -> dict[int, dict]:
+    """{oc: {fornecedor, comprador}} das que existem como ordem emitida (PCOSIT 1). Lista curta (as da tela)."""
+    ocs = sorted({int(o) for o in ocs if o})
+    if not ocs:
+        return {}
+    marcas = ', '.join(f':o{i}' for i in range(len(ocs)))
+    sql = f"""SELECT P.PCOCOD oc, F.FORNOME fornecedor, FO.FUNNOME comprador
+              FROM PROCESSOCOMPRA P
+              LEFT JOIN FORNECEDOR F ON F.FORCOD = P.PCOFOR
+              LEFT JOIN FUNCIONARIO FO ON FO.FUNCOD = P.PCOFUNORDEM
+              WHERE P.PCOSIT = 1 AND P.PCOCOD IN ({marcas})"""
+    return {int(r['oc']): {'fornecedor': _txt(r['fornecedor']), 'comprador': _txt(r['comprador'])}
+            for r in _rows(sql, **{f'o{i}': o for i, o in enumerate(ocs)})}
+
+
+def item_sga(codigo: int) -> dict | None:
+    r = _rows('SELECT E.ESTQCOD codigo, E.ESTQNOME nome FROM ESTOQUE E WHERE E.ESTQCOD = :c', c=int(codigo))
+    return {'codigo': int(r[0]['codigo']), 'nome': _txt(r[0]['nome'])} if r else None
