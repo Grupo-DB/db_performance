@@ -142,6 +142,17 @@ def _horas_encerramento_capilaridade(d):
 # (preenchido pelos drawers do menu "Ações Argamassa"/"Peneiras" em analise.ts), fora do
 # pipeline genérico de Ensaio/CalculoEnsaio. Mapeia campo_especial -> (nome do campo no
 # model, extrator do valor a partir do JSON, descrição, unidade).
+def _kg_m3(v):
+    """Densidade em g/cm³ (≈1,9) → kg/m³ (≈1.900). Valor já em kg/m³ (> 100) passa direto."""
+    try:
+        x = float(str(v).replace(',', '.')) if v not in (None, '') else None
+    except (TypeError, ValueError):
+        return None
+    if x is None:
+        return None
+    return round(x * 1000, 1) if x < 100 else x
+
+
 CAMPOS_ESPECIAIS = {
     'substrato_media': ('substrato', lambda d: (d or {}).get('media'), 'Resist. Pot. Ader. Tração (Substrato)', 'MPa'),
     'superficial_media': ('superficial', lambda d: (d or {}).get('media'), 'Resist. Pot. Ader. Tração (Superfície)', 'MPa'),
@@ -153,8 +164,10 @@ CAMPOS_ESPECIAIS = {
     'tracao_submersa_media': ('tracao_submersa', lambda d: (d or {}).get('media'), 'Resist. Ader. Tração (Submersa)', 'MPa'),
     'tracao_estufa_media': ('tracao_estufa', lambda d: (d or {}).get('media'), 'Resist. Ader. Tração (Estufa)', 'MPa'),
     'tracao_aberto_media': ('tracao_tempo_aberto', lambda d: (d or {}).get('media'), 'Resist. Ader. Tração (Tempo em Aberto)', 'MPa'),
-    'modulo_elasticidade_ed': ('modulo_elasticidade', lambda d: ((d or {}).get('media') or {}).get('ed'), 'Módulo de Elasticidade Dinâmico (Ed)', 'GPa'),
-    'modulo_elasticidade_densidade': ('modulo_elasticidade', lambda d: ((d or {}).get('media') or {}).get('pMax'), 'Módulo de Elasticidade — Densidade', 'g/cm³'),
+    # 18/12/2026: o Ed sai em MPa (era rotulado GPa; valores na casa de 5.000–9.000). A densidade é a do
+    # estado endurecido usada no Ed: gravada em g/cm³ (pMax ~1,9), devolvida em kg/m³ como no laudo.
+    'modulo_elasticidade_ed': ('modulo_elasticidade', lambda d: ((d or {}).get('media') or {}).get('ed'), 'Módulo de Elasticidade Dinâmico (Ed)', 'MPa'),
+    'modulo_elasticidade_densidade': ('modulo_elasticidade', lambda d: _kg_m3(((d or {}).get('media') or {}).get('pMax')), 'Densidade de Massa (Endurecido)', 'kg/m³'),
     'variacao_dimensional_l1': ('variacao_dimensional', lambda d: ((d or {}).get('l1') or {}).get('media'), 'Variação Dimensional Linear (L1)', '%'),
     'variacao_dimensional_l7': ('variacao_dimensional', lambda d: ((d or {}).get('l7') or {}).get('media'), 'Variação Dimensional Linear (L7)', '%'),
     'variacao_dimensional_l28': ('variacao_dimensional', lambda d: ((d or {}).get('l28') or {}).get('media'), 'Variação Dimensional Linear (L28)', '%'),
