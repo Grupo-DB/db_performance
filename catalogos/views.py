@@ -1100,7 +1100,7 @@ def almoxarifado_catalogo_item(request, cod):
     except ValueError:
         return Response({'erro': 'Filtro inválido (números e datas AAAA-MM-DD).'}, status=status.HTTP_400_BAD_REQUEST)
     try:
-        return Response(almox_catalogo.detalhe(int(cod), filial, fonte=_almox_fonte(request), **filtros))
+        return Response(_com_pos_compra(almox_catalogo.detalhe(int(cod), filial, fonte=_almox_fonte(request), **filtros), request))
     except Exception as exc:
         logger.exception('detalhe do catálogo do almoxarifado')
         return Response({'erro': f'Falha na consulta ao SGA: {exc}'}, status=status.HTTP_502_BAD_GATEWAY)
