@@ -6,7 +6,7 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from . import erp, views
-from .models import AcompanhamentoOC
+from .models import AcompanhamentoOC, MaterialConserto
 
 
 def _linha(**kw):
@@ -186,6 +186,10 @@ class ConsertoTests(TestCase):
             o: {'fornecedor': 'HIDRAUSUL', 'comprador': 'JESSE'} for o in ocs if o == 145137})
         p.start()
         self.addCleanup(p.stop)
+        self.remessas = []
+        p2 = mock.patch.object(erp, 'remessas_conserto', side_effect=lambda desde: self.remessas)
+        p2.start()
+        self.addCleanup(p2.stop)
 
     def test_inclui_edita_recebe_e_exclui(self):
         r = self.c.post('/poscompra/consertos/', {'codigo': '28149', 'nome': 'MOTOR 15CV', 'fornecedor': 'REBOB OESTE',
@@ -224,3 +228,62 @@ class ConsertoTests(TestCase):
     def test_conferir_oc(self):
         self.assertEqual(self.c.get('/poscompra/conferir-oc/?oc=145137').json()['fornecedor'], 'HIDRAUSUL')
         self.assertFalse(self.c.get('/poscompra/conferir-oc/?oc=1').json()['existe'])
+
+
+def _rem(chave, item, cnpj, dia, quant=1.0):
+    return {'chave': chave, 'nf': 800000 + chave, 'data': datetime(2026, 12, dia, 9), 'item': item, 'quant': quant, 'cnpj': cnpj}
+
+
+class CasarRetornoTests(TestCase):
+    def test_casa_por_item_cnpj_e_data(self):
+        rem = [_rem(1, 30703, '12.345.678/0001-90', 9), _rem(2, 30703, '12345678000190', 12), _rem(3, 30703, '99', 9),
+               _rem(4, 11159, '12345678000190', 9, quant=6)]
+        ret = [{'nf': 70616933, 'data': datetime(2026, 12, 16), 'item': 30703, 'quant': 1.0, 'cnpj': '12345678000190'},
+               {'nf': 5, 'data': datetime(2026, 12, 8), 'item': 11159, 'quant': 6.0, 'cnpj': '12345678000190'},   # antes da remessa
+               {'nf': 6, 'data': datetime(2026, 12, 17), 'item': 11159, 'quant': 4.0, 'cnpj': '12345678000190'}]
+        erp.casar_retornos(rem, ret)
+        self.assertEqual((rem[0]['retorno_nf'], rem[0]['quant_retornada']), (70616933, 1.0))   # a mais antiga leva
+        self.assertIsNone(rem[1]['retorno_nf'])
+        self.assertIsNone(rem[2]['retorno_nf'])                                                # outro fornecedor
+        self.assertEqual((rem[3]['retorno_nf'], rem[3]['quant_retornada']), (6, 4.0))          # parcial
+
+
+class SincronizarSgaTests(TestCase):
+    def setUp(self):
+        self.u = User.objects.create_user('comp2', password='x')
+        self.u.groups.add(Group.objects.get_or_create(name='comprasComprador')[0])
+        self.c = APIClient()
+        self.c.force_authenticate(self.u)
+        self.rem = [{'chave': 673378, 'nf': 806802, 'data': date(2026, 12, 9), 'filial': 0, 'item': 30703, 'nome': 'MOTOR 15CV',
+                     'quant': 1.0, 'total': 500.0, 'fornecedor': 'REBOB OESTE', 'fantasia': '', 'retorno_nf': None,
+                     'retorno_data': None, 'quant_retornada': 0.0}]
+        for alvo, f in (('remessas_conserto', lambda d: self.rem), ('ordens_existentes', lambda o: {})):
+            p = mock.patch.object(erp, alvo, side_effect=f)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_cria_atualiza_e_recebe(self):
+        r = self.c.get('/poscompra/consertos/').json()
+        it = r['itens'][0]
+        self.assertEqual((it['origem'], it['codigo'], it['nf_numero'], it['situacao'], it['data_envio']),
+                         ('sga', '30703', 806802, 'enviado', '2026-12-09'))
+        self.c.patch(f"/poscompra/consertos/{it['id']}/", {'situacao': 'servico', 'observacao': 'rebobinando'}, format='json')
+        self.c.get('/poscompra/consertos/')
+        self.assertEqual(MaterialConserto.objects.count(), 1)                                   # não duplica
+        self.assertEqual(MaterialConserto.objects.get().situacao, 'servico')                    # não pisa na edição
+        self.assertEqual(self.c.delete(f"/poscompra/consertos/{it['id']}/").status_code, 400)    # do SGA não exclui
+        self.rem[0].update(retorno_nf=70616933, retorno_data=date(2026, 12, 16), quant_retornada=1.0)
+        r = self.c.get('/poscompra/consertos/').json()
+        self.assertEqual(r['itens'], [])
+        c = MaterialConserto.objects.get()
+        self.assertEqual((c.situacao, c.recebido_em, c.retorno_nf, c.observacao), ('recebido', date(2026, 12, 16), 70616933, 'rebobinando'))
+
+    def test_ja_voltou_nasce_recebido(self):
+        self.rem[0].update(retorno_nf=1, retorno_data=date(2026, 12, 10), quant_retornada=1.0)
+        self.assertEqual(self.c.get('/poscompra/consertos/').json()['itens'], [])
+        self.assertEqual(MaterialConserto.objects.get().situacao, 'recebido')
+
+    def test_sga_fora(self):
+        with mock.patch.object(erp, 'remessas_conserto', side_effect=erp.ErpIndisponivel('x')):
+            r = self.c.get('/poscompra/consertos/')
+        self.assertEqual((r.status_code, r.json()['sga_ok']), (200, False))

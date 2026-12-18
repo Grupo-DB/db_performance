@@ -318,3 +318,81 @@ def ordens_existentes(ocs) -> dict[int, dict]:
 def item_sga(codigo: int) -> dict | None:
     r = _rows('SELECT E.ESTQCOD codigo, E.ESTQNOME nome FROM ESTOQUE E WHERE E.ESTQCOD = :c', c=int(codigo))
     return {'codigo': int(r[0]['codigo']), 'nome': _txt(r[0]['nome'])} if r else None
+
+
+# ── Remessa e retorno de conserto (18/12/2026) ──
+# Saída para conserto = NOTAFISCAL (NFSIT 1; 2 = cancelada) com item CFOP 5915/6915; INFNUM é o id único do item.
+# Retorno = NOTAFISCALENTRADA (NFESIT 1) com item CFOP 1916/2916. O retorno não aponta para a remessa
+# (NFENUMNFREF/DOCREF vazios): casa-se por item + CNPJ do destinatário = CNPJ do fornecedor + data posterior.
+CFOP_REMESSA = (5915, 6915)
+CFOP_RETORNO = (1916, 2916)
+
+_SQL_REMESSAS = """
+SELECT I.INFNUM chave, N.NFNUM nf, N.NFDATA data, N.NFFIL fil, I.INFESTQ item, E.ESTQNOME nome, I.INFQUANT quant, I.INFTOTAL total,
+       C.CLINOME fornecedor, C.CLINOMEFANT fantasia, C.CLICNPJCPF cnpj
+FROM NOTAFISCAL N
+JOIN ITEMNOTAFISCAL I ON I.INFNFCOD = N.NFCOD
+LEFT JOIN CLIENTE C ON C.CLICOD = N.NFCLI
+LEFT JOIN ESTOQUE E ON E.ESTQCOD = I.INFESTQ
+WHERE N.NFSIT = 1 AND I.INFCFOP IN (5915, 6915) AND N.NFDATA >= :desde
+"""
+
+_SQL_RETORNOS = """
+SELECT E.NFECOD id, E.NFENUMNF nf, E.NFEDATA data, I.INFEITEM item, I.INFEQUANT quant, F.FORCNPJCPF cnpj
+FROM NOTAFISCALENTRADA E
+JOIN ITEMNOTAFISCALENTRADA I ON I.INFENFE = E.NFECOD
+JOIN FORNECEDOR F ON F.FORCOD = E.NFEFOR
+WHERE E.NFESIT = 1 AND I.INFECFOP IN (1916, 2916) AND E.NFEDATA >= :desde
+"""
+
+
+def _so_digitos(v) -> str:
+    return ''.join(ch for ch in str(v or '') if ch.isdigit())
+
+
+def _dia(v):
+    if v is None:
+        return None
+    return v.date() if isinstance(v, datetime) else v
+
+
+def casar_retornos(remessas: list[dict], retornos: list[dict]) -> None:
+    """Preenche em cada remessa `retorno_nf`, `retorno_data` e `quant_retornada`, gastando a quantidade de cada
+    retorno na remessa mais antiga do mesmo item e fornecedor (CNPJ) enviada até a data do retorno."""
+    sobras = {}
+    for r in sorted(retornos, key=lambda x: (_dia(x['data']) or date.min)):
+        sobras.setdefault((int(r['item'] or 0), _so_digitos(r['cnpj'])), []).append(
+            {'nf': r['nf'], 'data': _dia(r['data']), 'resta': float(r['quant'] or 0)})
+    for m in sorted(remessas, key=lambda x: (_dia(x['data']) or date.min, x['chave'])):
+        m['retorno_nf'] = None
+        m['retorno_data'] = None
+        m['quant_retornada'] = 0.0
+        falta = float(m['quant'] or 0) or 1.0
+        for r in sobras.get((int(m['item'] or 0), _so_digitos(m['cnpj'])), []):
+            if falta <= 1e-9:
+                break
+            if r['resta'] <= 1e-9 or not r['data'] or r['data'] < _dia(m['data']):
+                continue
+            usa = min(falta, r['resta'])
+            r['resta'] -= usa
+            falta -= usa
+            m['quant_retornada'] += usa
+            m['retorno_nf'], m['retorno_data'] = r['nf'], r['data']
+
+
+def remessas_conserto(desde: date) -> list[dict]:
+    """Itens enviados para conserto desde `desde`, já casados com o retorno (quando houver)."""
+    ini = datetime.combine(desde, datetime.min.time())
+
+    def buscar():
+        remessas = _rows(_SQL_REMESSAS, desde=ini)
+        retornos = _rows(_SQL_RETORNOS, desde=ini)
+        casar_retornos(remessas, retornos)
+        return [{
+            'chave': int(m['chave']), 'nf': int(m['nf'] or 0), 'data': _dia(m['data']), 'filial': int(m['fil'] or 0),
+            'item': int(m['item'] or 0), 'nome': _txt(m['nome']), 'quant': _f(m['quant']), 'total': round(_f(m['total']), 2),
+            'fornecedor': _txt(m['fornecedor']), 'fantasia': _txt(m['fantasia']),
+            'retorno_nf': int(m['retorno_nf']) if m['retorno_nf'] else None, 'retorno_data': m['retorno_data'],
+            'quant_retornada': m['quant_retornada'],
+        } for m in remessas]
+    return _cacheado(f'poscompra:remessas:{desde.isoformat()}', CACHE, buscar)

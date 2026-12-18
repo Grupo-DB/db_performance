@@ -158,7 +158,45 @@ def _conserto_dict(c: MaterialConserto, ocs: dict) -> dict:
         'previsao': c.previsao, 'pagamento': c.pagamento, 'observacao': c.observacao, 'recebido_em': c.recebido_em,
         'criado_por': _usuario(c.criado_por), 'criado_em': c.criado_em,
         'atualizado_por': _usuario(c.atualizado_por), 'atualizado_em': c.atualizado_em,
+        'origem': c.origem, 'nf_numero': c.nf_numero, 'quantidade': c.quantidade,
+        'valor': float(c.valor) if c.valor is not None else None,
+        'retorno_nf': c.retorno_nf, 'retorno_data': c.retorno_data, 'quant_retornada': c.quant_retornada,
     }
+
+
+# Remessas do SGA entram na lista a partir desta data (antes disso há centenas sem retorno casado).
+CORTE_SGA = date(2026, 10, 1)
+
+
+def sincronizar_sga(hoje: date | None = None) -> None:
+    """Cria a linha de cada remessa nova e marca como Recebido o que já voltou por nota de retorno.
+    Sobe ErpIndisponivel se o SGA não responder (a lista segue com o que já está gravado)."""
+    remessas = erp.remessas_conserto(CORTE_SGA)
+    if not remessas:
+        return
+    existentes = {c.chave_sga: c for c in MaterialConserto.objects.filter(chave_sga__in=[m['chave'] for m in remessas])}
+    novos = []
+    for m in remessas:
+        voltou = m['retorno_nf'] and m['quant_retornada'] >= (m['quant'] or 1) - 1e-9
+        c = existentes.get(m['chave'])
+        if c is None:
+            novos.append(MaterialConserto(
+                origem='sga', chave_sga=m['chave'], nf_numero=m['nf'] or None, codigo=str(m['item'] or ''),
+                nome=(m['nome'] or f"Item {m['item']}")[:200], fornecedor=(m['fornecedor'] or '')[:200],
+                data_envio=m['data'], quantidade=m['quant'], valor=m['total'] or None,
+                retorno_nf=m['retorno_nf'], retorno_data=m['retorno_data'], quant_retornada=m['quant_retornada'],
+                situacao=MaterialConserto.RECEBIDO if voltou else MaterialConserto.ENVIADO,
+                recebido_em=m['retorno_data'] if voltou else None))
+            continue
+        mudou = (c.retorno_nf, c.retorno_data, c.quant_retornada) != (m['retorno_nf'], m['retorno_data'], m['quant_retornada'])
+        if mudou:
+            c.retorno_nf, c.retorno_data, c.quant_retornada = m['retorno_nf'], m['retorno_data'], m['quant_retornada']
+        if voltou and c.situacao != MaterialConserto.RECEBIDO:
+            c.situacao, c.recebido_em, mudou = MaterialConserto.RECEBIDO, m['retorno_data'], True
+        if mudou:
+            c.save(update_fields=['retorno_nf', 'retorno_data', 'quant_retornada', 'situacao', 'recebido_em', 'atualizado_em'])
+    if novos:
+        MaterialConserto.objects.bulk_create(novos, ignore_conflicts=True)
 
 
 def _ocs_do_sga(ocs) -> dict:
@@ -218,6 +256,11 @@ class ConsertosView(Base):
     """GET: os em aberto (?todos=1 inclui os recebidos). POST: inclui."""
 
     def get(self, request):
+        sga_ok = True
+        try:
+            sincronizar_sga()
+        except erp.ErpIndisponivel:
+            sga_ok = False
         qs = MaterialConserto.objects.select_related('criado_por', 'atualizado_por')
         if request.query_params.get('todos') not in ('1', 'true'):
             qs = qs.exclude(situacao=MaterialConserto.RECEBIDO)
@@ -225,7 +268,7 @@ class ConsertosView(Base):
         ocs = _ocs_do_sga([c.oc for c in lista if c.oc])
         return Response({
             'itens': [_conserto_dict(c, ocs or {}) | ({'oc_ok': None} if ocs is None and c.oc else {}) for c in lista],
-            'sga_ok': ocs is not None,
+            'sga_ok': sga_ok and ocs is not None, 'corte_sga': CORTE_SGA,
             'compradores': sorted({c.comprador for c in lista if c.comprador}),
             'pode_editar': _no_grupo(request.user, GRUPOS_EDITAR),
         })
@@ -263,6 +306,10 @@ class ConsertoView(Base):
     def delete(self, request, pk: int):
         if not _no_grupo(request.user, GRUPOS_EDITAR):
             return Response({'detail': 'Você pode consultar, mas não alterar o Pós Compra.'}, status=403)
+        c = MaterialConserto.objects.filter(pk=pk).first()
+        if c and c.origem == 'sga':
+            return Response({'detail': 'Este material veio da nota de remessa do SGA e voltaria na próxima leitura. '
+                                       'Para tirá-lo da lista, marque a situação "Recebido".'}, status=400)
         MaterialConserto.objects.filter(pk=pk).delete()
         return Response(status=204)
 

@@ -40,6 +40,16 @@ class MaterialConserto(models.Model):
     pagamento = models.CharField(max_length=120, blank=True, default='')
     observacao = models.TextField(blank=True, default='')
     recebido_em = models.DateField(null=True, blank=True)
+    # 18/12/2026 (2ª etapa): linha que veio da nota de remessa para conserto do SGA (CFOP 5915/6915).
+    # chave_sga = ITEMNOTAFISCAL.INFNUM; retorno_* = nota de entrada de retorno (1916/2916) casada por item + CNPJ.
+    origem = models.CharField(max_length=6, default='manual')   # 'sga' | 'manual'
+    chave_sga = models.PositiveBigIntegerField(null=True, blank=True, unique=True)
+    nf_numero = models.PositiveBigIntegerField(null=True, blank=True)
+    quantidade = models.FloatField(null=True, blank=True)
+    valor = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    retorno_nf = models.PositiveBigIntegerField(null=True, blank=True)
+    retorno_data = models.DateField(null=True, blank=True)
+    quant_retornada = models.FloatField(default=0)
     criado_por = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                    related_name='+')
     criado_em = models.DateTimeField(auto_now_add=True)
