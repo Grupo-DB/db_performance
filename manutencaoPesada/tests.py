@@ -343,3 +343,47 @@ class ParadoPorOsTests(TestCase):
         self.assertEqual((s['problema'], s['parado_por_os']), ('motor', None))
         s = regras.aplicar_os({'situacao': OPERANDO, 'problema': ''}, None, 'Fora de operação')
         self.assertEqual((s['situacao'], s['parado_por_os']), (OPERANDO, None))
+
+
+class ParadaDoSgaTests(TestCase):
+    """18/12/2026: campos Parada / Prev. Retorno / Retorno do equipamento na OS do SGA."""
+
+    def test_parada_manda_e_nao_tem_limite(self):
+        from datetime import datetime
+        from . import regras
+        agora = datetime(2026, 12, 18, 10, 0)
+        ativas = [{'os': 1, 'situacao': 3, 'aberta_em': datetime(2026, 9, 1), 'titulo': 'SUSPENSA',
+                   'parada_em': datetime(2026, 9, 1, 8, 0), 'prev_retorno_em': datetime(2026, 12, 20)},
+                  {'os': 2, 'situacao': 2, 'aberta_em': datetime(2026, 12, 15), 'titulo': 'NOVA', 'descricao': ''}]
+        o = regras.os_que_para(ativas, agora)
+        self.assertEqual((o['os'], o['desde_origem'], o['desde'], str(o['previsao_retorno']), o['n_os']),
+                         (1, 'parada', datetime(2026, 9, 1, 8, 0), '2026-12-20', 2))
+
+    def test_retorno_libera_mesmo_com_os_aberta(self):
+        from datetime import datetime
+        from . import regras
+        agora = datetime(2026, 12, 18, 10, 0)
+        ativas = [{'os': 145154, 'situacao': 2, 'aberta_em': datetime(2026, 12, 18, 8, 0), 'titulo': 'X',
+                   'parada_em': datetime(2026, 12, 18, 8, 55), 'retorno_em': datetime(2026, 12, 18, 9, 30)}]
+        self.assertIsNone(regras.os_que_para(ativas, agora))
+        ativas[0]['retorno_em'] = datetime(2026, 12, 19)  # retorno no futuro ainda não liberou
+        self.assertEqual(regras.os_que_para(ativas, agora)['desde_origem'], 'parada')
+
+    def test_sem_parada_segue_regra_da_observacao(self):
+        from datetime import datetime
+        from . import regras
+        agora = datetime(2026, 12, 5)
+        ativas = [{'os': 144063, 'situacao': 2, 'aberta_em': datetime(2026, 12, 1, 14, 0), 'titulo': 'T',
+                   'descricao': 'CONTINUACAO DA OS 142760 DE 10/11/2026'}]
+        o = regras.os_que_para(ativas, agora)
+        self.assertEqual((o['desde_origem'], o['desde']), ('observacao', datetime(2026, 11, 10)))
+
+    def test_previsao_do_sga_nao_passa_por_cima_da_do_manager(self):
+        from datetime import date, datetime
+        from . import regras
+        from .models import OPERANDO
+        os_ = {'os': 1, 'titulo': '', 'desde': datetime(2026, 12, 1), 'previsao_retorno': date(2026, 12, 20)}
+        s = regras.aplicar_os({'situacao': OPERANDO, 'problema': '', 'previsao_retorno': None}, os_, 'Fora de operação')
+        self.assertEqual(s['previsao_retorno'], date(2026, 12, 20))
+        s = regras.aplicar_os({'situacao': OPERANDO, 'problema': '', 'previsao_retorno': date(2026, 12, 22)}, os_, 'F')
+        self.assertEqual(s['previsao_retorno'], date(2026, 12, 22))

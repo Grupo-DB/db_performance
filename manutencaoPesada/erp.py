@@ -63,11 +63,38 @@ def problemas_sga() -> dict[int, list[dict]]:
     return os_erp._cacheado('pesada:problemas_sga', os_erp.CACHE_CURTO, buscar)
 
 
+def paradas_sga() -> dict[tuple[int, int], dict]:
+    """18/12/2026: quadro "Equipamento" da OS no SGA (EQUIPAMENTOMANUTENCAO): Parada, Prev. Retorno e
+    Retorno de cada equipamento. Quase nunca preenchido até dez/2026; vazio = 30/12/1899.
+    Só OS ativas (MANSIT 0–3) com alguma das datas. Chave (OS, equipamento)."""
+    def buscar():
+        linhas = _rows("""
+            SELECT e.EMANMAN os, e.EMANEQP eqp,
+                   NULLIF(e.EMANDATAPARADA, '18991230') parada,
+                   NULLIF(e.EMANDATAPREVRETORNO, '18991230') prev_retorno,
+                   NULLIF(e.EMANDATARETORNO, '18991230') retorno
+            FROM EQUIPAMENTOMANUTENCAO e JOIN MANUTENCAO m ON m.MANCOD = e.EMANMAN
+            WHERE m.MANSIT IN (0, 1, 2, 3) AND e.EMANEQP > 0
+              AND (e.EMANDATAPARADA > '19000102' OR e.EMANDATAPREVRETORNO > '19000102' OR e.EMANDATARETORNO > '19000102')""")
+        return [{'os': r['os'], 'eqp': r['eqp'], 'parada': r['parada'], 'prev_retorno': r['prev_retorno'],
+                 'retorno': r['retorno']} for r in linhas]
+    lista = os_erp._cacheado('pesada:paradas_sga', os_erp.CACHE_CURTO, buscar)
+    return {(int(r['os']), int(r['eqp'])): r for r in lista}
+
+
 def ativas_por_equipamento(codigos: set[int]) -> dict[int, list[dict]]:
-    """OS pendentes/programadas/abertas/suspensas dos equipamentos (do cache de 2 min do painel de OS)."""
+    """OS pendentes/programadas/abertas/suspensas dos equipamentos (do cache de 2 min do painel de OS).
+    18/12/2026: cada OS leva também parada_em / prev_retorno_em / retorno_em do quadro do SGA."""
+    try:
+        paradas = paradas_sga()
+    except ErpIndisponivel:
+        paradas = {}
     por: dict[int, list[dict]] = {}
     for o in os_erp.ativas():
         if o['equipamento'] in codigos:
+            p = paradas.get((int(o['os']), int(o['equipamento'])))
+            if p:
+                o = {**o, 'parada_em': p['parada'], 'prev_retorno_em': p['prev_retorno'], 'retorno_em': p['retorno']}
             por.setdefault(o['equipamento'], []).append(o)
     return por
 

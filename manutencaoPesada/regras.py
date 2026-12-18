@@ -191,26 +191,40 @@ def data_na_observacao(texto: str | None, limite=None):
 
 
 def os_que_para(ativas: list[dict], agora) -> dict | None:
-    """OS Aberta que deixa o equipamento parado, ou None: parada (data da observação, senão abertura)
-    há até DIAS_OS_PARADO dias.
-    Com várias, vale a que parou primeiro; o "desde" é a data da observação ou, sem ela, a abertura."""
+    """OS que deixa o equipamento parado, ou None.
+
+    18/12/2026 — campo "Parada" do equipamento na OS do SGA (parada_em) manda: preenchido, o equipamento
+    está parado desde ele (OS ativa em qualquer situação, sem limite de dias); "Retorno" preenchido
+    (retorno_em) libera mesmo com a OS aberta. Sem Parada, vale a regra de 17/12: OS Aberta parada há até
+    DIAS_OS_PARADO dias, desde a data da observação ou, sem ela, a abertura.
+    Com várias, vale a que parou primeiro."""
     import re
     agora = agora.replace(tzinfo=None)
     candidatas = []
     for o in ativas or []:
-        if o.get('situacao') != 2:
+        retorno = _quando(o.get('retorno_em'))
+        if retorno and retorno <= agora:
             continue
+        parada = _quando(o.get('parada_em'))
         aberta = _quando(o.get('aberta_em'))
-        if not aberta:
-            continue
         obs = (o.get('descricao') or '').strip()
-        data_obs = data_na_observacao(obs, aberta)
-        # 17/12/2026: os 30 dias contam da data da observação (quando a máquina parou), não da abertura
-        if (agora - (data_obs or aberta)).days > DIAS_OS_PARADO:
-            continue
+        if parada:
+            if parada > agora:
+                continue
+            desde, origem, data_obs = parada, 'parada', None
+        else:
+            if o.get('situacao') != 2 or not aberta:
+                continue
+            data_obs = data_na_observacao(obs, aberta)
+            # 17/12/2026: os 30 dias contam da data da observação (quando a máquina parou), não da abertura
+            if (agora - (data_obs or aberta)).days > DIAS_OS_PARADO:
+                continue
+            desde, origem = data_obs or aberta, 'observacao' if data_obs else 'abertura'
         cont = re.search(r'\bOS\s*(?:N[º°O.]?\s*)?(\d{4,7})', obs, re.I)
-        candidatas.append({'os': o['os'], 'aberta_em': aberta, 'desde': data_obs or aberta,
-                           'desde_observacao': bool(data_obs), 'observacao': obs,
+        prev = _quando(o.get('prev_retorno_em'))
+        candidatas.append({'os': o['os'], 'aberta_em': aberta, 'desde': desde, 'desde_origem': origem,
+                           'desde_observacao': origem == 'observacao', 'observacao': obs,
+                           'previsao_retorno': prev.date() if prev else None,
                            'continuacao_de': int(cont.group(1)) if cont and 'CONTINUA' in obs.upper() else None,
                            'titulo': (o.get('titulo') or '').strip(), 'tipo_nome': o.get('tipo_nome') or ''})
     if not candidatas:
@@ -226,4 +240,5 @@ def aplicar_os(sit: dict, os_aberta: dict | None, nome_parado: str) -> dict:
     texto = f"OS {os_aberta['os']} aberta no SGA" + (f": {os_aberta['titulo']}" if os_aberta['titulo'] else '')
     return {**sit, 'situacao_manual': sit.get('situacao'), 'situacao': PARADO, 'situacao_nome': nome_parado,
             'problema': sit.get('problema') or texto, 'desde': os_aberta['desde'],
+            'previsao_retorno': sit.get('previsao_retorno') or os_aberta.get('previsao_retorno'),
             'parado_por_os': os_aberta}
