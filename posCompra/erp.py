@@ -10,6 +10,10 @@ ou cancelada, 4 contrato); PCOSITAPROV 0 aguardando aprovação, 1 aprovada, 2 r
   (IPCOQUANTFAT já a soma — ver almoxarifado.py).
 - Previsão de entrega = data do pedido (PCODATAPED) + prazo (maior IPCOPRENT dos itens, senão PCOPRENT).
   Prazo 0 = sem previsão (mais da metade das ordens).
+- Aprovação (18/12/2026): APROVACAO tem uma linha por regra de alçada (APRAP → REGRAAPROVACAO) e APROVADOR as
+  pessoas de cada regra. APAPROV: N = regra não se aplica (a maioria; ignorar), A aprovada, P pendente (é a vez
+  dela), E em espera (sequencial: vem depois da P), R reprovada. APRAPROV do aprovador: A/P/R. Uma pessoa basta
+  quando RAPAPROVMULT = 1; "APROVADOR MASTER" é usuário genérico que aparece em quase toda regra.
 - Datas sempre como parâmetro: literal 'AAAA-MM-DD' vira dia/mês nesta base.
 """
 from datetime import date, datetime, timedelta
@@ -89,6 +93,83 @@ ORDER BY IP.IPCOSEQ
 """
 
 
+# Resumo da aprovação por ordem, numa consulta só para o período: OUTER APPLY linha a linha na APROVACAO
+# dobrava a lista (4,7 s → 10 s); agrupado leva 0,15 s.
+_SQL_APROV_RESUMO = """
+SELECT A.APPCO oc, A.APCOD id, A.APAPROV sit, F.FUNNOME nome
+FROM APROVACAO A
+JOIN PROCESSOCOMPRA P ON P.PCOCOD = A.APPCO
+LEFT JOIN APROVADOR X ON X.APRAP = A.APCOD AND A.APAPROV = 'P' AND X.APRAPROV = 'P' AND P.PCOSITAPROV = 0
+LEFT JOIN FUNCIONARIO F ON F.FUNCOD = X.APRFUN
+WHERE P.PCOSIT = 1 AND A.APAPROV <> 'N' AND {onde}
+ORDER BY A.APCOD, X.APRCOD
+"""
+
+_SQL_APROVACOES = """
+SELECT A.APCOD id, A.APAPROV sit, A.APDATAPEND pend_em, R.RAPNOME regra, R.RAPAPROVMULT mult, R.RAPSEQ seq,
+       X.APRAPROV sit_pessoa, X.APRDATAAPROV quando, CAST(X.APROBS AS varchar(1000)) obs, F.FUNNOME nome
+FROM APROVACAO A
+LEFT JOIN REGRAAPROVACAO R ON R.RAPCOD = A.APRAP
+LEFT JOIN APROVADOR X ON X.APRAP = A.APCOD
+LEFT JOIN FUNCIONARIO F ON F.FUNCOD = X.APRFUN
+WHERE A.APPCO = :oc AND A.APAPROV <> 'N'
+ORDER BY R.RAPSEQ, A.APCOD, X.APRCOD
+"""
+
+SIT_REGRA = {'A': 'Aprovada', 'P': 'Aguardando', 'E': 'Em espera', 'R': 'Reprovada'}
+SIT_PESSOA = {'A': 'Aprovou', 'P': 'Falta', 'R': 'Reprovou'}
+MASTER = 'APROVADOR MASTER'
+
+
+def _pessoas(lista) -> list[str]:
+    """Nomes pendentes sem repetir e sem o usuário genérico (fica só se for o único)."""
+    nomes = []
+    for n in lista:
+        n = _txt(n)
+        if n and n not in nomes:
+            nomes.append(n)
+    reais = [n for n in nomes if n.upper() != MASTER]
+    return reais or nomes
+
+
+def _resumir_aprovacao(ordens_: list[dict], linhas: list[dict]) -> None:
+    """Põe em cada ordem: regras que se aplicam, aprovadas, reprovadas e quem falta (só nas não aprovadas).
+    A consulta repete a regra uma vez por aprovador pendente: conta pela regra (APCOD)."""
+    por_oc: dict[int, dict] = {}
+    for r in linhas:
+        g = por_oc.setdefault(int(r['oc']), {'regras': {}, 'nomes': []})
+        g['regras'][r['id']] = r['sit']
+        if r.get('nome'):
+            g['nomes'].append(r['nome'])
+    for o in ordens_:
+        g = por_oc.get(o['oc'])
+        if not g:
+            continue
+        sits = list(g['regras'].values())
+        o['aprov_regras'] = len(sits)
+        o['aprov_feitas'] = sits.count('A')
+        o['aprov_reprovadas'] = sits.count('R')
+        o['aprov_faltam'] = [] if o['aprovada'] else _pessoas(g['nomes'])
+
+
+def aprovacoes(oc: int) -> list[dict]:
+    """Regras de alçada da ordem, na ordem do SGA, com quem aprovou e quem falta."""
+    regras: dict[int, dict] = {}
+    for r in _rows(_SQL_APROVACOES, oc=int(oc)):
+        g = regras.setdefault(r['id'], {
+            'regra': _txt(r['regra']) or 'Regra de aprovação', 'situacao': r['sit'],
+            'situacao_nome': SIT_REGRA.get(r['sit'], r['sit']), 'basta': int(r['mult'] or 1),
+            'pendente_desde': r['pend_em'].isoformat() if r.get('pend_em') else None, 'pessoas': []})
+        if r.get('nome') is not None:
+            # Regra já decidida: quem ficou "P" não precisou mais aprovar (não é falta).
+            sp = r['sit_pessoa'] if not (r['sit_pessoa'] == 'P' and r['sit'] in ('A', 'R')) else '-'
+            g['pessoas'].append({'nome': _txt(r['nome']), 'situacao': sp,
+                                 'situacao_nome': SIT_PESSOA.get(sp, 'Não precisou' if sp == '-' else (sp or '')),
+                                 'quando': r['quando'].isoformat() if r.get('quando') else None,
+                                 'obs': _txt(r.get('obs')), 'generico': _txt(r['nome']).upper() == MASTER})
+    return list(regras.values())
+
+
 def _txt(v) -> str:
     return ' '.join(str(v or '').replace('\r', '\n').split()) if v is not None else ''
 
@@ -161,6 +242,9 @@ def _ordem(r: dict) -> dict:
         'base': round(base, 2),
         'recebido': round(min(rec, base) if base else rec, 2),
         'pct_recebido': (100 if base and rec >= base - 0.005 else int(rec / base * 100)) if base else 0,
+        # 18/12/2026: sem o teto, para achar ordem recebida acima do pedido
+        'pct_recebido_real': round(rec / base * 100, 1) if base else 0,
+        'aprov_regras': 0, 'aprov_feitas': 0, 'aprov_reprovadas': 0, 'aprov_faltam': [],
         'previsao': prev.isoformat() if prev else None,
         'n_itens': int(r.get('n_itens') or 0),
         'descricao': _txt(r.get('primeiro')),
@@ -180,8 +264,10 @@ def ordens(inicio: date, fim: date) -> list[dict]:
     fim_ = datetime.combine(fim + timedelta(days=1), datetime.min.time())
 
     def buscar():
-        sql = _SQL_ORDENS.format(onde='P.PCODATAORDEM >= :ini AND P.PCODATAORDEM < :fim')
-        return [_ordem(r) for r in _rows(sql, ini=ini, fim=fim_)]
+        onde = 'P.PCODATAORDEM >= :ini AND P.PCODATAORDEM < :fim'
+        lista = [_ordem(r) for r in _rows(_SQL_ORDENS.format(onde=onde), ini=ini, fim=fim_)]
+        _resumir_aprovacao(lista, _rows(_SQL_APROV_RESUMO.format(onde=onde), ini=ini, fim=fim_))
+        return lista
     return _cacheado(f'poscompra:ordens:{inicio.isoformat()}:{fim.isoformat()}', CACHE, buscar)
 
 
@@ -208,4 +294,6 @@ def ordem(oc: int) -> dict | None:
             'nfs': _nfs(r.get('nfs')), 'nfs_pendentes': _nfs(r.get('nfs_pend')),
         })
     o['itens'] = itens
+    _resumir_aprovacao([o], _rows(_SQL_APROV_RESUMO.format(onde='P.PCOCOD = :oc'), oc=int(oc)))
+    o['aprovacoes'] = aprovacoes(oc)
     return o

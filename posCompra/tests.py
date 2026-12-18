@@ -48,6 +48,35 @@ class ErpTests(TestCase):
         self.assertEqual((fim - ini).days, views.MAX_DIAS)
 
 
+class AprovacaoTests(TestCase):
+    """18/12/2026: alçadas do SGA (APROVACAO/APROVADOR)."""
+
+    def test_resumo_conta_por_regra_e_tira_master(self):
+        o = erp._ordem(_linha(aprov=0))
+        linhas = [
+            {'oc': o['oc'], 'id': 1, 'sit': 'A', 'nome': None},
+            {'oc': o['oc'], 'id': 2, 'sit': 'P', 'nome': 'RYAN'},
+            {'oc': o['oc'], 'id': 2, 'sit': 'P', 'nome': 'APROVADOR MASTER'},
+            {'oc': o['oc'], 'id': 3, 'sit': 'E', 'nome': None},
+        ]
+        erp._resumir_aprovacao([o], linhas)
+        self.assertEqual((o['aprov_feitas'], o['aprov_regras'], o['aprov_faltam']), (1, 3, ['RYAN']))
+
+    def test_aprovada_nao_lista_falta(self):
+        o = erp._ordem(_linha(aprov=1))
+        erp._resumir_aprovacao([o], [{'oc': o['oc'], 'id': 1, 'sit': 'P', 'nome': 'RYAN'}])
+        self.assertEqual(o['aprov_faltam'], [])
+
+    def test_regra_decidida_quem_sobrou_nao_e_falta(self):
+        linhas = [{'id': 9, 'sit': 'A', 'pend_em': None, 'regra': '104 - Pesadas', 'mult': 1, 'seq': 1,
+                   'sit_pessoa': 'A', 'quando': None, 'obs': '', 'nome': 'BRUNO'},
+                  {'id': 9, 'sit': 'A', 'pend_em': None, 'regra': '104 - Pesadas', 'mult': 1, 'seq': 1,
+                   'sit_pessoa': 'P', 'quando': None, 'obs': None, 'nome': 'APROVADOR MASTER'}]
+        with mock.patch.object(erp, '_rows', return_value=linhas):
+            r = erp.aprovacoes(1)
+        self.assertEqual([p['situacao_nome'] for p in r[0]['pessoas']], ['Aprovou', 'Não precisou'])
+
+
 class ViewTests(TestCase):
     def setUp(self):
         self.c = APIClient()
