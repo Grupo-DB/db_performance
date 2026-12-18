@@ -8,6 +8,8 @@ class AcompanhamentoOC(models.Model):
     oc = models.PositiveIntegerField(unique=True)
     pagamento = models.CharField(max_length=120, blank=True, default='')
     observacao = models.TextField(blank=True, default='')
+    # 18/12/2026: previsão de entrega combinada com o fornecedor; vazia = vale a do SGA (pedido + prazo).
+    previsao_manual = models.DateField(null=True, blank=True)
     atualizado_por = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                        related_name='+')
     atualizado_em = models.DateTimeField(auto_now=True)

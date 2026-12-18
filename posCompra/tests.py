@@ -118,3 +118,18 @@ class ViewTests(TestCase):
     def test_ordem_inexistente(self, _):
         self.c.force_authenticate(self.comprador)
         self.assertEqual(self.c.get('/poscompra/ordens/1/').status_code, 404)
+
+    @mock.patch.object(erp, 'ordens', return_value=[erp._ordem(_linha())])
+    def test_previsao_personalizada(self, _):
+        """18/12/2026: previsão editável; vazia volta à do SGA."""
+        self.c.force_authenticate(self.comprador)
+        url = '/poscompra/ordens/145000/acompanhamento/'
+        r = self.c.put(url, {'previsao': '2027-01-05'}, format='json')
+        self.assertEqual((r.status_code, r.data['previsao_manual']), (200, '2027-01-05'))
+        o = self.c.get('/poscompra/ordens/?inicio=2026-12-01&fim=2026-12-17').data['ordens'][0]
+        self.assertEqual((o['previsao'], o['previsao_sga'], o['previsao_manual']), ('2027-01-05', '2026-12-21', '2027-01-05'))
+        self.assertEqual(self.c.put(url, {'previsao': '05/01/2027'}, format='json').status_code, 400)
+        self.c.put(url, {'previsao': ''}, format='json')
+        o = self.c.get('/poscompra/ordens/?inicio=2026-12-01&fim=2026-12-17').data['ordens'][0]
+        self.assertEqual((o['previsao'], o['previsao_manual']), ('2026-12-21', None))
+        self.assertEqual(AcompanhamentoOC.objects.get(oc=145000).pagamento, '')

@@ -60,9 +60,19 @@ def _usuario(u):
 
 def _acomp_dict(a: AcompanhamentoOC | None) -> dict:
     if not a:
-        return {'pagamento': '', 'observacao': '', 'atualizado_em': None, 'atualizado_por': None}
-    return {'pagamento': a.pagamento, 'observacao': a.observacao, 'atualizado_em': a.atualizado_em,
-            'atualizado_por': _usuario(a.atualizado_por)}
+        return {'pagamento': '', 'observacao': '', 'previsao_manual': None, 'atualizado_em': None, 'atualizado_por': None}
+    return {'pagamento': a.pagamento, 'observacao': a.observacao,
+            'previsao_manual': a.previsao_manual.isoformat() if a.previsao_manual else None,
+            'atualizado_em': a.atualizado_em, 'atualizado_por': _usuario(a.atualizado_por)}
+
+
+def _mesclar(o: dict, a: AcompanhamentoOC | None) -> dict:
+    """Ordem do SGA + o que o Manager guardou. `previsao` passa a ser a personalizada quando houver;
+    a do SGA fica em `previsao_sga`."""
+    d = {**o, **_acomp_dict(a), 'previsao_sga': o.get('previsao')}
+    if d['previsao_manual']:
+        d['previsao'] = d['previsao_manual']
+    return d
 
 
 class Base(APIView):
@@ -80,7 +90,7 @@ class OrdensView(Base):
         ordens = erp.ordens(inicio, fim)
         acomps = {a.oc: a for a in AcompanhamentoOC.objects.filter(oc__in=[o['oc'] for o in ordens])
                   .select_related('atualizado_por')}
-        out = [{**o, **_acomp_dict(acomps.get(o['oc']))} for o in ordens]
+        out = [_mesclar(o, acomps.get(o['oc'])) for o in ordens]
         return Response({
             'inicio': inicio, 'fim': fim, 'ordens': out,
             'compradores': sorted({o['comprador'] for o in ordens if o['comprador']}),
@@ -96,11 +106,11 @@ class OrdemView(Base):
             return Response({'detail': f'Ordem de compra {oc} não encontrada no SGA (ou não é uma ordem emitida).'},
                             status=404)
         a = AcompanhamentoOC.objects.select_related('atualizado_por').filter(oc=oc).first()
-        return Response({**o, **_acomp_dict(a), 'pode_editar': _no_grupo(request.user, GRUPOS_EDITAR)})
+        return Response({**_mesclar(o, a), 'pode_editar': _no_grupo(request.user, GRUPOS_EDITAR)})
 
 
 class AcompanhamentoView(Base):
-    """PUT com `pagamento` e/ou `observacao`: grava só o que veio."""
+    """PUT com `pagamento`, `observacao` e/ou `previsao` (AAAA-MM-DD; vazio/null volta à do SGA): grava só o que veio."""
 
     def put(self, request, oc: int):
         if not _no_grupo(request.user, GRUPOS_EDITAR):
@@ -111,8 +121,19 @@ class AcompanhamentoView(Base):
             campos['pagamento'] = str(dados.get('pagamento') or '').strip()[:120]
         if 'observacao' in dados:
             campos['observacao'] = str(dados.get('observacao') or '').strip()[:2000]
+        if 'previsao' in dados:
+            bruto = str(dados.get('previsao') or '').strip()[:10]
+            if bruto:
+                try:
+                    campos['previsao_manual'] = date.fromisoformat(bruto)
+                except ValueError:
+                    return Response({'detail': 'Data de previsão inválida (use AAAA-MM-DD).'}, status=400)
+                if not (2000 <= campos['previsao_manual'].year <= 2100):
+                    return Response({'detail': 'Data de previsão fora do intervalo.'}, status=400)
+            else:
+                campos['previsao_manual'] = None
         if not campos:
-            return Response({'detail': 'Nada para gravar (pagamento ou observacao).'}, status=400)
+            return Response({'detail': 'Nada para gravar (pagamento, observacao ou previsao).'}, status=400)
         a, _ = AcompanhamentoOC.objects.get_or_create(oc=oc)
         for k, v in campos.items():
             setattr(a, k, v)
