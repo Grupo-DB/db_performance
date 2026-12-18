@@ -801,6 +801,20 @@ def _almox_acesso(request, editar=False, tela=None):
     return None
 
 
+def _com_pos_compra(dados, request):
+    """18/12/2026: previsão/observação/pagamento do Pós Compra nas compras com OC (ver posCompra/integracao.py).
+    Falha aqui não derruba a tela: segue com o que veio do SGA."""
+    import copy
+    try:
+        from posCompra import integracao
+        dados = integracao.aplicar(copy.deepcopy(dados))
+        if isinstance(dados, dict):
+            dados['pode_editar_oc'] = integracao.pode_editar_oc(request.user)
+    except Exception:
+        logger.exception('pós compra nas compras do almoxarifado')
+    return dados
+
+
 def _almox_pode_editar(user) -> bool:
     return user.is_superuser or user.groups.filter(name__in=GRUPOS_ALMOXARIFADO_EDITAR).exists()
 
@@ -915,7 +929,7 @@ def almoxarifado_resumo(request):
     except Exception as exc:
         return Response({'erro': f'Falha na consulta ao SGA: {exc}'}, status=status.HTTP_502_BAD_GATEWAY)
     dados['pode_editar'] = _almox_pode_editar(request.user)
-    return Response(dados)
+    return Response(_com_pos_compra(dados, request))
 
 
 @api_view(['GET'])
@@ -985,7 +999,7 @@ def almoxarifado_itens(request):
         periodo, erro = _almox_periodo(request)
         if erro:
             return erro
-        return Response(almoxarifado.listar_itens(filial, grupo, lista, _almox_fonte(request), periodo))
+        return Response(_com_pos_compra(almoxarifado.listar_itens(filial, grupo, lista, _almox_fonte(request), periodo), request))
     except Exception as exc:
         return Response({'erro': f'Falha na consulta ao SGA: {exc}'}, status=status.HTTP_502_BAD_GATEWAY)
 
@@ -1392,7 +1406,7 @@ def almoxarifado_criticos(request):
         logger.exception('itens críticos')
         return Response({'erro': f'Falha na consulta ao SGA: {exc}'}, status=status.HTTP_502_BAD_GATEWAY)
     dados['pode_editar'] = _almox_pode_editar(request.user)
-    return Response(dados)
+    return Response(_com_pos_compra(dados, request))
 
 
 @api_view(['POST'])

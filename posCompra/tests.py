@@ -133,3 +133,40 @@ class ViewTests(TestCase):
         o = self.c.get('/poscompra/ordens/?inicio=2026-12-01&fim=2026-12-17').data['ordens'][0]
         self.assertEqual((o['previsao'], o['previsao_manual']), ('2026-12-21', None))
         self.assertEqual(AcompanhamentoOC.objects.get(oc=145000).pagamento, '')
+
+
+class IntegracaoAlmoxTests(TestCase):
+    """18/12/2026: previsão/observação do Pós Compra nas compras do Estoque Mínimo e Itens Críticos."""
+
+    def test_aplica_na_compra_com_ordem(self):
+        from . import integracao
+        AcompanhamentoOC.objects.create(oc=144067, observacao='fornecedor confirmou', pagamento='PIX',
+                                        previsao_manual=date(2026, 12, 10))
+        dados = {'itens': [{'codigo': 28149, 'compras': [
+            {'requisicao': 76625, 'etapa': 'ordem', 'ordem': 144067, 'previsao': None, 'atrasada': False, 'detalhe': ''},
+            {'requisicao': 76700, 'etapa': 'requisicao', 'ordem': None, 'previsao': None, 'atrasada': False, 'detalhe': ''},
+        ]}]}
+        integracao.aplicar(dados, hoje=date(2026, 12, 18))
+        c, r = dados['itens'][0]['compras']
+        self.assertEqual((c['previsao'], c['previsao_sga'], c['previsao_manager'], c['atrasada'], c['detalhe']),
+                         ('2026-12-10', None, True, True, 'entrega atrasada'))
+        self.assertEqual((c['obs_oc'], c['pagamento_oc']), ('fornecedor confirmou', 'PIX'))
+        self.assertNotIn('obs_oc', r)
+
+    def test_sem_acompanhamento_mantem_o_sga(self):
+        from . import integracao
+        dados = [{'compras': [{'requisicao': 1, 'etapa': 'ordem', 'ordem': 9, 'previsao': '2026-12-01',
+                               'atrasada': True, 'detalhe': 'entrega parcial, entrega atrasada'}]}]
+        integracao.aplicar(dados, hoje=date(2026, 12, 18))
+        c = dados[0]['compras'][0]
+        self.assertEqual((c['previsao'], c['previsao_sga'], c['previsao_manager'], c['atrasada'], c['obs_oc']),
+                         ('2026-12-01', '2026-12-01', False, True, ''))
+
+    def test_previsao_manager_tira_o_atraso(self):
+        from . import integracao
+        AcompanhamentoOC.objects.create(oc=9, previsao_manual=date(2026, 12, 30))
+        dados = {'compras': [{'requisicao': 1, 'etapa': 'ordem', 'ordem': 9, 'previsao': '2026-12-01',
+                              'atrasada': True, 'detalhe': 'entrega parcial, entrega atrasada'}]}
+        integracao.aplicar(dados, hoje=date(2026, 12, 18))
+        c = dados['compras'][0]
+        self.assertEqual((c['previsao'], c['atrasada'], c['detalhe']), ('2026-12-30', False, 'entrega parcial'))
