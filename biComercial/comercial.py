@@ -37,8 +37,11 @@ PERIODO_MAX_DIAS = 3 * 366
 # filtro da URL → coluna do DataFrame (os mesmos segmentadores do BI)
 FILTROS = {
     'filial': 'FILIAL', 'regiao': 'REGIAO', 'segmento': 'SEGMENTO', 'grupo': 'GRUPO_GESTAO',
-    'representante': 'REPRESENTANTE', 'cliente': 'CLIENTE', 'natureza': 'NATUREZA', 'produto': 'PRODUTO',
-    'cidade': 'CIDADE_UF',   # 15/12/2026: cidade de faturamento da nota + UF ("Caçapava do Sul/RS")
+    'representante': 'REPRESENTANTE', 'cliente': 'CLIENTE_FILIAL', 'natureza': 'NATUREZA', 'produto': 'PRODUTO',
+    'cidade': 'CIDADE_UF',
+    # 21/12/2026: o filtro de cliente separa as filiais de quem tem vários cadastros com o mesmo nome
+    # (Cotrijal: ~40 CNPJs "COTRIJAL COOPERATIVA AGROPECUARIA E INDUSTRIAL") — "Nome · Cidade do cadastro".
+    # Rankings e tabelas continuam pelo nome, como no Power BI.   # 15/12/2026: cidade de faturamento da nota + UF ("Caçapava do Sul/RS")
 }
 # Naturezas que o segmentador "Nat. Operação" do Power BI deixa marcadas (prints de
 # 23/11/2026). Com elas, 2026 até 22/11 bateu com o BI: R$ 126,9 mi; novembro R$ 6,34 mi
@@ -170,13 +173,45 @@ def _com_cidade(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _com_cliente_filial(df: pd.DataFrame) -> pd.DataFrame:
+    """Coluna CLIENTE_FILIAL do filtro de cliente: o nome, e "Nome · Cidade" quando o mesmo nome tem mais de
+    um código no período (filiais); se ainda repetir na mesma cidade, o código vai junto."""
+    if 'CLIENTE_FILIAL' in df.columns or 'CLIENTE' not in df.columns:
+        return df
+    df = df.copy()
+    if 'CLIENTE_COD' not in df.columns:
+        df['CLIENTE_FILIAL'] = df['CLIENTE']
+        return df
+    def _cid(c: str) -> str:  # "VICTOR GRAEFF-RS" → "Victor Graeff/RS"
+        m = re.match(r'^(.*?)-([A-Za-z]{2})$', (c or '').strip())
+        return f'{_titulo(m.group(1))}/{m.group(2).upper()}' if m else _titulo(c)
+    cidade = df['CIDADE'].fillna('').map(_cid) if 'CIDADE' in df.columns else pd.Series('', index=df.index)
+    cods = df.groupby('CLIENTE').CLIENTE_COD.nunique()
+    varios = set(cods[cods > 1].index)
+    base = pd.DataFrame({'n': df['CLIENTE'], 'c': cidade, 'k': df['CLIENTE_COD']})
+    por_cidade = base[base.n.isin(varios)].groupby(['n', 'c']).k.nunique()
+    repete = {i for i, v in por_cidade.items() if v > 1}
+    def rotulo(n, c, k):
+        if n not in varios:
+            return n
+        r = f'{n} · {c}' if c else f'{n} · cód. {k}'
+        return f'{r} ({k})' if c and (n, c) in repete else r
+    df['CLIENTE_FILIAL'] = [rotulo(n, c, k) for n, c, k in zip(base.n, base.c, base.k)]
+    return df
+
+
 def filtrar(df: pd.DataFrame, filtros: dict[str, list[str]], mapa: dict[str, str] = FILTROS) -> pd.DataFrame:
     if mapa is FILTROS and (filtros or {}).get('cidade'):
         df = _com_cidade(df)
+    if mapa is FILTROS and (filtros or {}).get('cliente'):
+        df = _com_cliente_filial(df)
     for k, valores in (filtros or {}).items():
         col = mapa.get(k)
         if col and valores:
-            df = df[df[col].isin(valores)]
+            if col == 'CLIENTE_FILIAL':  # o nome sozinho = todas as filiais (e filtro antigo, só por nome, segue valendo)
+                df = df[df[col].isin(valores) | df['CLIENTE'].isin(valores)]
+            else:
+                df = df[df[col].isin(valores)]
     return df
 
 
@@ -205,7 +240,7 @@ def opcoes(df: pd.DataFrame, mapa: dict[str, str] = FILTROS, filtros: dict[str, 
     mais de um valor. O que já está marcado continua na lista mesmo que os outros filtros o excluam."""
     filtros = {k: v for k, v in (filtros or {}).items() if v and k in mapa}
     if mapa is FILTROS:
-        df = _com_cidade(df)
+        df = _com_cliente_filial(_com_cidade(df))
     saida = {}
     for k, c in mapa.items():
         if c not in df.columns:
@@ -213,6 +248,8 @@ def opcoes(df: pd.DataFrame, mapa: dict[str, str] = FILTROS, filtros: dict[str, 
             continue
         base = filtrar(df, {o: v for o, v in filtros.items() if o != k}, mapa) if filtros else df
         valores = {v for v in base[c].dropna().unique().tolist() if v} | set(filtros.get(k, []))
+        if c == 'CLIENTE_FILIAL':  # quem tem filiais ganha também a opção só com o nome (= todas as filiais)
+            valores |= {v.split(' · ')[0] for v in valores if ' · ' in v}
         saida[k] = sorted(valores)
     return saida
 

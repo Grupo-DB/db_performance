@@ -1,7 +1,7 @@
 from unittest import mock
 
 from django.contrib.auth.models import Group, User
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 from rest_framework.test import APIClient
 
 
@@ -125,3 +125,33 @@ class PainelPorCidadeTests(TestCase):
         self.assertEqual(m['cidades'][0]['meses'], {'2026-11': 100.0, '2026-12': 50.0})
         self.assertEqual([(c['cidade'], c['cliente']) for c in m['cidades_clientes']], [('Bagé/RS', 'A'), ('Bagé/RS', 'B'), ('Lavras do Sul/RS', 'A')])
         self.assertEqual({v['cliente']: v['cidade'] for v in m['vendas']}, {'A': 'Bagé/RS', 'B': 'Bagé/RS'})
+
+
+class ClienteFilialTests(SimpleTestCase):
+    """21/12/2026: filiais com o mesmo nome (Cotrijal) aparecem separadas no filtro de cliente."""
+
+    def _df(self):
+        import pandas as pd
+        return pd.DataFrame({
+            'CLIENTE': ['COOP X', 'COOP X', 'COOP X', 'SOZINHO'],
+            'CLIENTE_COD': [1, 2, 3, 9],
+            'CIDADE': ['CARAZINHO-RS', 'TIO HUGO-RS', 'TIO HUGO-RS', 'BAGE-RS'],
+            'VALOR': [10.0, 20.0, 5.0, 7.0],
+        })
+
+    def test_rotulos_e_filtro(self):
+        from biComercial.comercial import FILTROS, _com_cliente_filial, filtrar
+        d = _com_cliente_filial(self._df())
+        self.assertEqual(list(d.CLIENTE_FILIAL), ['COOP X · Carazinho/RS', 'COOP X · Tio Hugo/RS (2)', 'COOP X · Tio Hugo/RS (3)', 'SOZINHO'])
+        self.assertEqual(filtrar(self._df(), {'cliente': ['COOP X · Carazinho/RS']}, FILTROS).VALOR.sum(), 10.0)
+        self.assertEqual(filtrar(self._df(), {'cliente': ['COOP X']}, FILTROS).VALOR.sum(), 35.0)  # nome = todas
+
+    def test_opcoes_tem_nome_e_filiais(self):
+        from biComercial.comercial import opcoes
+        df = self._df()
+        for c in ('FILIAL', 'REGIAO', 'SEGMENTO', 'GRUPO_GESTAO', 'REPRESENTANTE', 'NATUREZA', 'PRODUTO', 'CIDADE_FAT', 'UF_FAT'):
+            df[c] = 'x'
+        o = opcoes(df)['cliente']
+        self.assertIn('COOP X', o)
+        self.assertIn('COOP X · Carazinho/RS', o)
+        self.assertIn('SOZINHO', o)
