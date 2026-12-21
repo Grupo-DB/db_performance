@@ -56,8 +56,9 @@ abertas e em que pé está o processo. Regras do dicionário do SGA
   acompanhamento); sem prazo no item vale o da ordem (IPCOPRENT/PCOPRENT sobre
   PCODATAPED). Mais da metade das ordens abertas não tem prazo nenhum: aí não
   há previsão nem "atrasada". Ordem já recebida por inteiro não conta.
-- Só entram os dos últimos DIAS_COMPRA (30) dias: requisição aberta no período
-  ou ordem emitida no período (17/11/2026).
+- Só entram os dos últimos DIAS_COMPRA (30) dias: requisição aberta no período,
+  ordem emitida no período (17/11/2026), pedido da ordem no período ou nota
+  pendente da ordem (21/12/2026).
 - PCOMSITAPROV (aprovação da requisição) está sempre 0 — a empresa não usa.
 
 FOTO (16/11/2026): a foto do item fica em ESTOQUEFOTO.ESTQFFOTO (BMP no banco,
@@ -276,7 +277,9 @@ _SQL_COMPRAS = """
       -- 15/12/2026: só requisição de PRODUTO. Na de serviço (PCOMPRODSERV 'S') o IPCOMITEM é o código
       -- do SERVICO e colidia com o item de estoque de mesmo número (OC 144339: serviço 281 × item 281).
       AND PC.PCOMPRODSERV = 'P'
-      AND (PC.PCOMDATA >= :desde OR O.PCODATAORDEM >= :desde)
+      -- 21/12/2026: ordem com pedido recente ou com nota pendente também conta (OC 143054: requisição 13/11,
+      -- ordem 16/11, pedido 14/12 e nota lançada 21/12 — sumia do Estoque Mínimo pelo corte de 30 dias).
+      AND (PC.PCOMDATA >= :desde OR O.PCODATAORDEM >= :desde OR O.PCODATAPED >= :desde OR NP.QUANT > 0)
 """
 
 # Cotações das coletas de preço abertas (PCOSIT 0) dos itens de requisição em coleta.
