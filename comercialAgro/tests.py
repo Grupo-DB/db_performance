@@ -624,3 +624,39 @@ class VisitaOfflineTests(TestCase):
             r = self.c.post('/comercialAgro/contatos/offline/', self._visita(cliente_sga=77), format='json')
         self.assertEqual(r.status_code, 503)
         self.assertFalse(Contato.objects.exists())
+
+
+class ImoveisDoProdutorTests(TestCase):
+    """22/12/2026: cliente com várias propriedades — vários imóveis do CAR no mesmo produtor."""
+
+    def setUp(self):
+        from .models import ImovelCar
+        self.u = User.objects.create_user('paulo')
+        VendedorAgro.objects.create(user=self.u, repcods=[82])
+        self.c = APIClient()
+        self.c.force_authenticate(self.u)
+        geo = {'type': 'MultiPolygon', 'coordinates': [[[[-53.6, -28.6], [-53.5, -28.6], [-53.5, -28.5], [-53.6, -28.6]]]]}
+        for cod, ibge in (('RS-1-A', 4306106), ('RS-1-B', 4306106), ('RS-2-C', 4302808)):
+            ImovelCar.objects.create(codigo=cod, municipio_ibge=ibge, municipio='X', area_ha=300, latitude=-28.6, longitude=-53.6, geometria=geo)
+        self.p = Produtor.objects.create(nome='João', car_codigo='RS-1-A', vendedor=VendedorAgro.objects.get())
+
+    def test_principal_entra_na_lista_e_liga_mais(self):
+        from .models import ImovelProdutor
+        self.assertEqual(list(ImovelProdutor.objects.values_list('codigo', flat=True)), ['RS-1-A'])
+        r = self.c.post(f'/comercialAgro/produtores/{self.p.id}/imoveis/', {'codigo': 'RS-2-C'}, format='json')
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual([i['codigo'] for i in r.data['imoveis']], ['RS-1-A', 'RS-2-C'])
+        self.assertIn('geometria', r.data['imoveis'][0])
+        # visita em outra fazenda troca o principal, mas as antigas continuam
+        self.p.car_codigo = 'RS-1-B'
+        self.p.save()
+        r = self.c.get(f'/comercialAgro/produtores/{self.p.id}/imoveis/')
+        self.assertEqual((r.data['principal'], len(r.data['imoveis'])), ('RS-1-B', 3))
+        # imóvel é de um produtor só
+        outro = Produtor.objects.create(nome='Maria', vendedor=VendedorAgro.objects.get())
+        self.c.post(f'/comercialAgro/produtores/{outro.id}/imoveis/', {'codigo': 'RS-1-A'}, format='json')
+        self.assertEqual(ImovelProdutor.objects.get(codigo='RS-1-A').produtor, outro)
+        # desligar o principal promove o próximo
+        r = self.c.post(f'/comercialAgro/produtores/{self.p.id}/imoveis/', {'codigo': 'RS-1-B', 'remover': True}, format='json')
+        self.p.refresh_from_db()
+        self.assertEqual((self.p.car_codigo, [i['codigo'] for i in r.data['imoveis']]), ('RS-2-C', ['RS-2-C']))

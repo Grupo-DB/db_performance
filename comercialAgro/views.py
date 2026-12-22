@@ -6,7 +6,7 @@ from datetime import date, datetime, time, timedelta
 from django.contrib.auth.models import User
 from django.db import DatabaseError, transaction
 from django.core.cache import cache
-from django.db.models import Q, Sum
+from django.db.models import Count, Q, Sum
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status, viewsets
@@ -17,7 +17,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import avisos, custos, erp_agro, regras, vinculo
-from .models import Contato, Cotacao, MetaAgro, NotificacaoAgro, Produtor, VendedorAgro, nome_usuario
+from .models import Contato, Cotacao, ImovelProdutor, MetaAgro, NotificacaoAgro, Produtor, VendedorAgro, nome_usuario
 from .serializers import (ContatoSerializer, CotacaoSerializer, MetaAgroSerializer, NotificacaoAgroSerializer,
                           ProdutorSerializer, VendedorAgroSerializer)
 
@@ -320,6 +320,43 @@ class ProdutorViewSet(viewsets.ModelViewSet):
         p.car_codigo = (request.data.get('codigo') or '').strip()[:60]
         p.save(update_fields=['car_codigo', 'atualizado_em'])
         return Response(self.get_serializer(p).data)
+
+    @action(detail=True, methods=['get', 'post'])
+    def imoveis(self, request, pk=None):
+        """22/12/2026: todos os imóveis do CAR do produtor (com o desenho), para mostrar juntos no mapa.
+
+        POST {codigo, remover?}: liga mais um imóvel ao produtor (tirando de quem tinha) ou desliga.
+        """
+        p = self.get_object()
+        if request.method == 'POST':
+            codigo = (request.data.get('codigo') or '').strip()[:60]
+            if not codigo:
+                return Response({'detail': 'Informe o imóvel.'}, status=400)
+            if request.data.get('remover'):
+                ImovelProdutor.objects.filter(produtor=p, codigo=codigo).delete()
+                if p.car_codigo == codigo:
+                    resto = ImovelProdutor.objects.filter(produtor=p).first()
+                    p.car_codigo = resto.codigo if resto else ''
+                    p.save(update_fields=['car_codigo', 'atualizado_em'])
+            else:
+                ImovelProdutor.objects.update_or_create(codigo=codigo, defaults={'produtor': p})
+                if not p.car_codigo:
+                    p.car_codigo = codigo
+                    p.save(update_fields=['car_codigo', 'atualizado_em'])
+        codigos = list(ImovelProdutor.objects.filter(produtor=p).values_list('codigo', flat=True))
+        if p.car_codigo and p.car_codigo not in codigos:
+            codigos.insert(0, p.car_codigo)
+        achados = {o.codigo: o for o in ImovelCar.objects.filter(codigo__in=codigos)}
+        for c in codigos:
+            if c not in achados:  # ligado antes de o imóvel ser guardado: busca no CAR
+                try:
+                    im = geo.car_codigo(c)
+                    if im:
+                        achados[c] = _guardar_imovel(geo.com_lavoura(im, geo.mapa_lavoura()))
+                except Exception as exc:
+                    logger.warning('Comercial Agro: imóvel %s fora do CAR agora: %s', c, exc)
+        return Response({'principal': p.car_codigo,
+                         'imoveis': [_imovel_json(achados[c], leve=True) for c in codigos if c in achados]})
 
     @action(detail=True, methods=['post'], permission_classes=[EhInterno])
     def ajuste_feito(self, request, pk=None):
@@ -1677,7 +1714,8 @@ class CarPontoView(APIView):
             return Response({'imovel': None, 'mapa_lavoura': geo.mapa_lavoura() is not None})
         mapa = geo.mapa_lavoura()
         o = _guardar_imovel(geo.com_lavoura(im, mapa))
-        ligado = Produtor.objects.filter(car_codigo=o.codigo).values('id', 'nome').first()
+        v = ImovelProdutor.objects.filter(codigo=o.codigo).select_related('produtor').first()
+        ligado = {'id': v.produtor.id, 'nome': v.produtor.nome} if v else Produtor.objects.filter(car_codigo=o.codigo).values('id', 'nome').first()
         return Response({'imovel': _imovel_json(o), 'produtor': ligado, 'mapa_lavoura': mapa is not None})
 
 
@@ -1735,7 +1773,11 @@ class ProspeccaoView(APIView):
         # e estourar o sort buffer em município de imóveis grandes (1038 "Out of sort memory", Cruz Alta, 16/12/2026).
         # A ordem que vale é a de baixo, em Python.
         qs = list(ImovelCar.objects.filter(municipio_ibge=ibge, area_ha__gte=minimo).exclude(status='CA').order_by())
-        produtores = {p.car_codigo: p for p in Produtor.objects.filter(car_codigo__in=[o.codigo for o in qs])}
+        # 22/12/2026: pela lista de imóveis do produtor (cliente com várias propriedades), não só o car_codigo.
+        produtores = {v.codigo: v.produtor for v in ImovelProdutor.objects.filter(codigo__in=[o.codigo for o in qs]).select_related('produtor')}
+        produtores.update({p.car_codigo: p for p in Produtor.objects.filter(car_codigo__in=[o.codigo for o in qs]) if p.car_codigo not in produtores})
+        n_imoveis = dict(ImovelProdutor.objects.filter(produtor__in={p.id for p in produtores.values()})
+                         .values('produtor').annotate(n=Count('id')).values_list('produtor', 'n'))
         recentes = set(Contato.objects.filter(produtor__in=produtores.values(),
                                               data_hora__gte=timezone.now() - timedelta(days=regras.SEM_CONTATO_DIAS))
                        .values_list('produtor_id', flat=True))
@@ -1755,7 +1797,7 @@ class ProspeccaoView(APIView):
                         else 'conhecido' if p else 'livre')
             linhas.append({**_imovel_json(o, leve=True), 'situacao': situacao,
                            'produtor': {'id': p.id, 'nome': p.nome, 'cliente_sga': p.cliente_sga,
-                                        'ultima_compra': ultima} if p else None})
+                                        'ultima_compra': ultima, 'imoveis': n_imoveis.get(p.id, 1)} if p else None})
         chave = (lambda x: -(x['lavoura_ha'] or 0)) if mapa else (lambda x: -x['area_ha'])
         # Ex-cliente logo depois de "sem contato": é quem já comprou e parou — o mais fácil de recuperar.
         ordem = {'livre': 0, 'ex_cliente': 1, 'conhecido': 2, 'contato': 3, 'cliente': 4}

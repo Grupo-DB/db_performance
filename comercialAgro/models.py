@@ -155,6 +155,13 @@ class Produtor(models.Model):
     def potencial_t(self) -> float | None:
         return regras.potencial(self.area_ha, self.dose_t_ha, self.ciclo_anos)
 
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        # 22/12/2026: car_codigo é o imóvel "principal"; todo imóvel que passa por ele fica na lista do produtor
+        # (cliente com várias propriedades). Um imóvel é de um produtor só: o último a ligar fica com ele.
+        if self.car_codigo:
+            ImovelProdutor.objects.update_or_create(codigo=self.car_codigo, defaults={'produtor': self})
+
 
 class Contato(models.Model):
     """Todo contato termina com próximo passo e data (regra do protótipo)."""
@@ -336,6 +343,23 @@ class ImovelCar(models.Model):
 
     class Meta:
         ordering = ['-area_ha']
+
+
+class ImovelProdutor(models.Model):
+    """22/12/2026: imóveis do CAR de um produtor (um cliente pode ter várias propriedades).
+
+    Entra pelo car_codigo do produtor (visita, prospecção, check-in) ou pelo "Ligar ao cliente" da prospecção.
+    """
+
+    produtor = models.ForeignKey(Produtor, on_delete=models.CASCADE, related_name='imoveis')
+    codigo = models.CharField(max_length=60, unique=True)
+    criado_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['criado_em']
+
+    def __str__(self):
+        return f'{self.produtor} · {self.codigo}'
 
 
 class BuscaCarMunicipio(models.Model):
