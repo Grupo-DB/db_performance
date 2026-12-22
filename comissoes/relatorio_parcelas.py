@@ -61,6 +61,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from . import ajustes_parcelas
 from .models import ParametroComissao
 from .views import engine
 
@@ -553,9 +554,15 @@ def relatorio_vendas_parcelas(request):
     taxa = _taxa_comissao()
 
     if not len(df) and not len(df_dev_periodo) and not len(df_canc):
+        # Sem nada no SGA ainda podem existir lançamentos manuais do período (22/12/2026).
+        representantes = []
+        mudou = ajustes_parcelas.aplicar(representantes, data_inicio=data_inicio, data_fim=data_fim, base=base,
+                                 situacao=situacao, filtro_rep=filtro_rep, taxa=taxa, venda_direta=VENDA_DIRETA)
         return Response({
-            'dataInicio': data_inicio, 'dataFim': data_fim, 'base': base,
-            'representantes': [], 'taxa': taxa, 'corrigir_sga': [], 'totais': _totais_vazios(),
+            'dataInicio': data_inicio, 'dataFim': data_fim, 'base': base, 'situacao': situacao,
+            'representantes': representantes, 'taxa': taxa, 'corrigir_sga': [],
+            'totais': _totais_das_linhas(representantes, _totais_vazios()) if mudou else _totais_vazios(),
+            'pode_ajustar': ajustes_parcelas.pode_ajustar(user),
         })
 
     df = aplicar_representante(df)
@@ -676,6 +683,8 @@ def relatorio_vendas_parcelas(request):
                     'devolvido': float(r['DEVOLVIDO_PARCELA']),
                     'vencimento': _data_br(r['VENCIMENTO']),
                     'titulo': int(r['TITULO']),
+                    'item': int(r['ITEM']),
+                    'parcela_num': int(r['PARCELA_NUM_EXIB']),
                     # Nota lançada no SGA com o master no lugar deste representante (corrigir lá).
                     'rep_sga': r['REP_ORIGINAL'] if r['REP_CORRIGIDO'] else None,
                 }
@@ -688,11 +697,13 @@ def relatorio_vendas_parcelas(request):
                     linha['rec_outros'] = float(r['REC_OUTROS_LINHA'])
                     # Base emissão: título quitado sem recebimento datável no ERP.
                     linha['data_recebimento'] = _data_br(r['DATA_RECEBIMENTO']) or 'sem data'
+                    linha['chave'] = ajustes_parcelas.chave_linha(r['ITEM'], r['PARCELA_NUM_EXIB'], True)
                     recebidas.append(linha)
                 if r['EM_ABERTO']:
                     linha = dict(base_linha, valor=float(r['VALOR_ABERTO']), quantidade=float(r['QUANT_ABERTO']),
                                  parcial=bool(r['VALOR_ABERTO'] < r['VALOR'] - 0.01))
                     linha['vencida'] = bool(r['VENCIDA'])
+                    linha['chave'] = ajustes_parcelas.chave_linha(r['ITEM'], r['PARCELA_NUM_EXIB'], False)
                     abertas.append(linha)
             clientes.append({
                 'codigo': int(cod) if pd.notna(cod) else None,
@@ -770,6 +781,10 @@ def relatorio_vendas_parcelas(request):
             'qtd_parcelas_abertas': int(len(ab)),
         })
 
+    # 22/12/2026: ajustes manuais (editar/remover/anotar/lançar) por cima do SGA; refaz os totais de quem mudou.
+    mudou = ajustes_parcelas.aplicar(representantes, data_inicio=data_inicio, data_fim=data_fim, base=base,
+                             situacao=situacao, filtro_rep=filtro_rep, taxa=taxa, venda_direta=VENDA_DIRETA)
+
     # Venda direta por último e fora dos totais (07/12/2026).
     representantes.sort(key=lambda r: (r['venda_direta'], -r['total_recebido']))
     comissionaveis = [r for r in representantes if not r['venda_direta']]
@@ -783,16 +798,7 @@ def relatorio_vendas_parcelas(request):
                      'cliente': r['CLIENTE_NOME'], 'rep_sga': r['REP_ORIGINAL'], 'representante': r['REPRESENTANTE']}
                     for _, r in notas.iterrows()]
 
-    return Response({
-        'dataInicio': data_inicio,
-        'dataFim': data_fim,
-        'base': base,
-        'situacao': situacao,
-        'representantes': representantes,
-        'taxa': taxa,
-        # Notas com master no SGA em que o cliente tem representante: corrigir lá.
-        'corrigir_sga': corrigir,
-        'totais': {
+    totais = {
             'venda_direta': {
                 'recebido': direta['total_recebido'] if direta else 0.0,
                 'aberto': direta['total_aberto'] if direta else 0.0,
@@ -814,8 +820,44 @@ def relatorio_vendas_parcelas(request):
             'notas': int(df_com['NOTA_FISCAL'].nunique()) if len(df_com) else 0,
             'parcelas_recebidas': int(df_com['RECEBIDA'].sum()) if len(df_com) else 0,
             'parcelas_abertas': int(df_com['EM_ABERTO'].sum()) if len(df_com) else 0,
-        },
+    }
+    return Response({
+        'dataInicio': data_inicio,
+        'dataFim': data_fim,
+        'base': base,
+        'situacao': situacao,
+        'representantes': representantes,
+        'taxa': taxa,
+        # Notas com master no SGA em que o cliente tem representante: corrigir lá.
+        'corrigir_sga': corrigir,
+        # Contagens refeitas pelas linhas (os ajustes manuais mudam o que entra).
+        'totais': _totais_das_linhas(representantes, totais) if mudou else totais,
+        'pode_ajustar': ajustes_parcelas.pode_ajustar(user),
     })
+
+
+def _totais_das_linhas(representantes: list, totais: dict) -> dict:
+    """Totais do relatório pelos representantes já ajustados (venda direta fica de fora)."""
+    com = [r for r in representantes if not r.get('venda_direta')]
+    direta = next((r for r in representantes if r.get('venda_direta')), None)
+    linhas = [(c['codigo'] or c['nome'], l) for r in com for c in r['clientes'] for l in c['recebidas'] + c['abertas']]
+    return {
+        **totais,
+        'venda_direta': {'recebido': direta['total_recebido'] if direta else 0.0,
+                         'aberto': direta['total_aberto'] if direta else 0.0,
+                         'notas': direta['qtd_notas'] if direta else 0},
+        'comissao': round(sum(r['comissao'] for r in com), 2),
+        'recebido': round(sum(r['total_recebido'] for r in com), 2),
+        **{k: round(sum(r[k] for r in com), 2) for k in _CHAVES_FORMA},
+        'aberto': round(sum(r['total_aberto'] for r in com), 2),
+        'vencido': round(sum(r['total_vencido'] for r in com), 2),
+        'representantes': len(com),
+        'clientes': len({k for k, _ in linhas}),
+        'notas': len({l['nota_fiscal'] for _, l in linhas if l['nota_fiscal']}),
+        'parcelas_recebidas': sum(r['qtd_parcelas_recebidas'] for r in com),
+        'parcelas_abertas': sum(r['qtd_parcelas_abertas'] for r in com),
+        'ajustes': sum(1 for _, l in linhas if l.get('ajuste')) + sum(len(r.get('removidas') or []) for r in com),
+    }
 
 
 _CHAVES_FORMA = ('rec_dinheiro', 'rec_compensacao', 'rec_adiantamento', 'rec_outros')

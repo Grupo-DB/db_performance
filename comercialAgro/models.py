@@ -456,3 +456,38 @@ class NotificacaoAgro(models.Model):
 
     class Meta:
         ordering = ('-criado_em', '-id')
+
+
+class AjusteParcelaComissao(models.Model):
+    """22/12/2026: ajuste manual no Vendas e Parcelas (Comissões › Agronegócio), por cima do que vem do SGA.
+
+    Linha do SGA (`chave` = item-parcela-R|A): editar valores, tirar do relatório (`removida`) ou só anotar.
+    Sem `chave`: lançamento manual (entra no período pela data de recebimento/vencimento ou de emissão).
+    Campo vazio (null/'') no ajuste de linha do SGA = mantém o valor do SGA. O SGA não é alterado.
+    """
+
+    chave = models.CharField(max_length=60, blank=True, default='', db_index=True)
+    removida = models.BooleanField(default=False)
+    representante = models.CharField(max_length=120, blank=True, default='')
+    cliente = models.CharField(max_length=150, blank=True, default='')
+    nota_fiscal = models.IntegerField(null=True, blank=True)
+    descricao = models.CharField(max_length=200, blank=True, default='')
+    parcela = models.CharField(max_length=10, blank=True, default='')
+    quantidade = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    valor = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    data_emissao = models.DateField(null=True, blank=True)
+    data_recebimento = models.DateField(null=True, blank=True)
+    vencimento = models.DateField(null=True, blank=True)
+    recebida = models.BooleanField(default=True, help_text='Lançamento manual: recebida (entra na comissão) ou em aberto')
+    observacao = models.TextField(blank=True, default='')
+    original = models.JSONField(default=dict, blank=True, help_text='Linha do SGA quando o ajuste foi feito')
+    criado_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    criado_em = models.DateTimeField(auto_now_add=True)
+    alterado_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    alterado_em = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['criado_em']
+
+    def __str__(self):
+        return f'Ajuste {self.chave or "manual"} · {self.cliente or self.nota_fiscal or ""}'

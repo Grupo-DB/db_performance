@@ -5,6 +5,7 @@ from .views import (RegiaoViewSet, RepresentanteViewSet, MetaViewSet, ComissaoVi
                     calculos_comissoes, popular_mapeamento_agro, consulta_canceladas)
 from .conferencia import conferencia_vendedor
 from .relatorio_parcelas import relatorio_vendas_parcelas
+from .ajustes_parcelas import ajuste as ajuste_parcela, ajustes as ajustes_parcelas
 from .clientes_inativos import clientes_inativos, marcar_alerta_cliente
 from .metas_lote import metas_lote
 from .exportacao import faturamento_exportacao
@@ -28,6 +29,9 @@ urlpatterns = [
     path('calculos_comissoes/', calculos_comissoes, name='calculos_comissoes'),
     path('consulta_canceladas/', consulta_canceladas, name='consulta_canceladas'),
     path('relatorio_vendas_parcelas/', relatorio_vendas_parcelas, name='relatorio_vendas_parcelas'),
+    # 22/12/2026: ajustes manuais no Vendas e Parcelas.
+    path('ajustes_parcelas/', ajustes_parcelas, name='ajustes_parcelas'),
+    path('ajustes_parcelas/<int:pk>/', ajuste_parcela, name='ajuste_parcela'),
     path('municipio/popular_agro/', popular_mapeamento_agro, name='popular_mapeamento_agro'),
     path('conferencia_vendedor/', conferencia_vendedor, name='conferencia_vendedor'),
     path('clientes_inativos/', clientes_inativos, name='clientes_inativos'),
