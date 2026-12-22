@@ -426,6 +426,16 @@ class ComprasClienteTests(TestCase):
         self.assertEqual(a26['valor_agro'], 17250)
         self.assertEqual(d['itens'][1]['saldo_t'], 0.0)  # saldo negativo do SGA vira zero
         self.assertEqual(d['itens'][0]['vendedor'], 'EVERTON')
+        # sem a propriedade nas linhas (endereço do cadastro): local 0 e textos vazios
+        self.assertEqual((d['itens'][0]['local_cod'], d['itens'][0]['local_nome']), (0, ''))
+
+    def test_propriedade_de_entrega(self):
+        from . import erp_agro
+        linha = {**self.LINHAS[0], 'local_cod': 773, 'local_nome': ' BACARAÍ ', 'local_cidade': 'CRUZ ALTA-RS ', 'local_ie': '0341080160'}
+        with mock.patch.object(erp_agro.base, '_rows', return_value=[linha]), \
+                mock.patch.object(erp_agro.base, '_limpar', side_effect=lambda x: x):
+            i = erp_agro.compras_cliente(18)['itens'][0]
+        self.assertEqual((i['local_cod'], i['local_nome'], i['local_cidade'], i['local_ie']), (773, 'BACARAÍ', 'CRUZ ALTA-RS', '0341080160'))
 
     def test_saldo_antigo_nao_conta(self):
         from . import erp_agro

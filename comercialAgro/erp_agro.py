@@ -497,9 +497,18 @@ def compras_cliente(cliente: int) -> dict:
     época e produto, item a item, com o resumo por ano. `agro` marca o item dos grupos agro (o
     resto é construção civil, cal industrial…). Toneladas pelo ESTQPESO, como no resto do app;
     `saldo_t` é o que o pedido ainda tem a carregar — só em pedido de até SALDO_DIAS (há saldo antigo
-    nunca baixado no SGA). Pedido com a data vazia do SGA (1899-12-30) fica de fora."""
+    nunca baixado no SGA). Pedido com a data vazia do SGA (1899-12-30) fica de fora.
+
+    22/12/2026: `local_*` é a propriedade de entrega do pedido — PEDIDO.PEDECLI aponta para
+    ENDERECOCLIENTE (nome fantasia da fazenda, endereço, cidade, inscrição estadual); 0 é o endereço
+    do cadastro do cliente. Produtor com várias propriedades tem um endereço por fazenda (ex.: cliente 18
+    com 9), não um código de cliente por fazenda."""
+    cidade = base._CIDADE_UF.format(col='COALESCE(EC.ECLICIDADE, C.CLICIDADE)')
     linhas = base._limpar(base._rows(f"""
         SELECT P.PEDNUM pedido, CAST(P.PEDDATA AS DATE) data, P.PEDFIL filial, R.REPNOME vendedor,
+               COALESCE(EC.ECLICOD, 0) local_cod,
+               COALESCE(NULLIF(LTRIM(RTRIM(EC.ECLINOMEFANT)), ''), EC.ECLIENDERECO, C.CLIENDERECO) local_nome,
+               {cidade} local_cidade, COALESCE(NULLIF(LTRIM(RTRIM(EC.ECLIINSC)), ''), C.CLIIEPR) local_ie,
                E.ESTQNOME produto, ESP.ESPSIGLA unidade, I.IPEDQUANT quantidade, I.IPEDUNIT unitario,
                I.IPEDQUANT * I.IPEDUNIT valor, {_TONS} toneladas, {_SALDO_TONS} saldo_t,
                CASE WHEN E.ESTQGALM IN ({_AGRO}) THEN 1 ELSE 0 END agro
@@ -508,6 +517,8 @@ def compras_cliente(cliente: int) -> dict:
         JOIN ESTOQUE E ON E.ESTQCOD = I.IPEDESTQ
         LEFT JOIN ESPECIE ESP ON ESP.ESPCOD = E.ESTQESP
         LEFT JOIN REPRESENTANTE R ON R.REPCOD = P.PEDREP
+        JOIN CLIENTE C ON C.CLICOD = P.PEDCLI
+        LEFT JOIN ENDERECOCLIENTE EC ON EC.ECLICOD = P.PEDECLI AND P.PEDECLI > 0
         WHERE P.PEDSIT = 0 AND P.PEDCLI = :cli AND P.PEDDATA >= '1901-01-01'
         ORDER BY P.PEDDATA DESC, P.PEDNUM DESC
     """, cli=int(cliente)))
@@ -522,6 +533,10 @@ def compras_cliente(cliente: int) -> dict:
             'toneladas': round(float(l['toneladas'] or 0), 2),
             'saldo_t': round(max(0.0, float(l['saldo_t'] or 0)), 2) if l['data'] >= corte else 0.0,
             'agro': bool(l['agro']),
+            'local_cod': int(l.get('local_cod') or 0),
+            'local_nome': ' '.join(str(l.get('local_nome') or '').split()),
+            'local_cidade': (l.get('local_cidade') or '').strip(),
+            'local_ie': (l.get('local_ie') or '').strip(),
         }
         itens.append(item)
         a = anos.setdefault(item['data'].year, {'ano': item['data'].year, 'pedidos': set(), 'toneladas': 0.0,
