@@ -317,7 +317,13 @@ class ProdutorViewSet(viewsets.ModelViewSet):
     def car(self, request, pk=None):
         """Liga (ou desliga, com codigo vazio) o imóvel do CAR ao produtor."""
         p = self.get_object()
-        p.car_codigo = (request.data.get('codigo') or '').strip()[:60]
+        novo = (request.data.get('codigo') or '').strip()[:60]
+        if not novo and p.car_codigo:
+            # Desligar (app até 1.2.39): sai da lista também; o próximo imóvel do produtor vira o principal.
+            ImovelProdutor.objects.filter(produtor=p, codigo=p.car_codigo).delete()
+            resto = ImovelProdutor.objects.filter(produtor=p).first()
+            novo = resto.codigo if resto else ''
+        p.car_codigo = novo
         p.save(update_fields=['car_codigo', 'atualizado_em'])
         return Response(self.get_serializer(p).data)
 
