@@ -20,7 +20,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from comercialAgro.models import AjusteParcelaComissao
+from comercialAgro.models import AjusteParcelaComissao, DecisaoBaixaSemData
 
 # Quem pode mexer: gestão. vendasAgro (os representantes) só vê os ajustes.
 GRUPOS_AJUSTE = ('Admin', 'Master', 'comissoesAgroAjuste')
@@ -257,3 +257,34 @@ def ajuste(request, pk: int):
     s = AjusteSerializer(a, data=request.data, partial=True)
     s.is_valid(raise_exception=True)
     return Response(AjusteSerializer(s.save(alterado_por=request.user)).data)
+
+
+
+# ── Baixa sem data: usar ou não no cálculo (23/12/2026) ──────────────────────
+
+def decisoes_baixa_sem_data() -> dict:
+    return {d.titulo: d for d in DecisaoBaixaSemData.objects.select_related('criado_por', 'alterado_por')}
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def decisao_baixa_sem_data(request):
+    """Grava a decisão de um ou vários títulos: [{titulo, usar, data (AAAA-MM-DD ou vazio), observacao}]."""
+    if not pode_ajustar(request.user):
+        return Response({'detail': 'Só a gestão pode decidir.'}, status=403)
+    itens = request.data if isinstance(request.data, list) else [request.data]
+    gravados = 0
+    for it in itens:
+        try:
+            titulo = int(it.get('titulo'))
+            data = dt.date.fromisoformat(it['data']) if it.get('data') else None
+        except (TypeError, ValueError, KeyError):
+            return Response({'detail': 'Título ou data inválidos.'}, status=400)
+        d, novo = DecisaoBaixaSemData.objects.get_or_create(titulo=titulo, defaults={'criado_por': request.user})
+        d.usar = bool(it.get('usar'))
+        d.data = data
+        d.observacao = str(it.get('observacao') or '')[:2000]
+        d.alterado_por = request.user
+        d.save()
+        gravados += 1
+    return Response({'gravados': gravados})

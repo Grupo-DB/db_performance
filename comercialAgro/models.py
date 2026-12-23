@@ -491,3 +491,27 @@ class AjusteParcelaComissao(models.Model):
 
     def __str__(self):
         return f'Ajuste {self.chave or "manual"} · {self.cliente or self.nota_fiscal or ""}'
+
+
+class DecisaoBaixaSemData(models.Model):
+    """23/12/2026: título com baixa SEM DATA no SGA (item de recebimento sem cabeçalho, IRECREC negativo)
+    em que o próprio SGA mostra R$ 0 recebido (CRTOTALREC = 0).
+
+    Sem decisão (ou `usar` desligado) o Vendas e Parcelas trata o título como EM ABERTO.
+    Com `usar`, conta como recebido na `data` escolhida (vazia = vencimento) e entra na comissão.
+    """
+
+    titulo = models.PositiveIntegerField(unique=True, help_text='CRNUM do SGA')
+    usar = models.BooleanField(default=False)
+    data = models.DateField(null=True, blank=True, help_text='Data em que conta como recebido; vazia = vencimento')
+    observacao = models.TextField(blank=True, default='')
+    criado_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    criado_em = models.DateTimeField(auto_now_add=True)
+    alterado_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    alterado_em = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['titulo']
+
+    def __str__(self):
+        return f'Título {self.titulo}: {"usar" if self.usar else "fora"}'

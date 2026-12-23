@@ -174,3 +174,46 @@ class CompetenciaTests(SimpleTestCase):
         self.assertEqual(competencia_py(date(2026, 5, 20), date(2026, 5, 31)), date(2026, 5, 20))  # pagou antes
         self.assertEqual(competencia_py(date(2026, 5, 29), date(2026, 5, 25)), date(2026, 5, 29))  # mesmo mês
         self.assertIsNone(competencia_py(None, date(2026, 5, 31)))
+
+
+class BaixaSemDataTests(SimpleTestCase):
+    """23/12/2026: NF 802929 (Bageense) — baixa sem data no lote -17973, SGA com R$ 0 recebido."""
+
+    def _df(self, **kw):
+        import datetime as dt
+        linha = dict(TITULO=308875, VALOR=6840.0, QUANTIDADE=72.0, TOTAL_TITULO=6840.0, RECEBIDO_TITULO=6840.0,
+                     RECEBIDO_JANELA=0.0, BAIXA_DEVOLUCAO=0.0, REC_OUTROS=0.0, RECEBIDO_SEM_DATA=6840.0,
+                     LOTE_SEM_DATA=-17973, TOTALREC_SGA=0.0, VENCIMENTO=dt.date(2026, 12, 15), DATA_RECEBIMENTO=None)
+        linha.update(kw)
+        return pd.DataFrame([linha])
+
+    def _rodar(self, df, decisoes, base='recebimento'):
+        from comissoes.relatorio_parcelas import tratar_baixa_sem_data
+        df = tratar_baixa_sem_data(df, decisoes, '2026-12-01', '2026-12-31', base)
+        df['RECEBIDA'] = df['DATA_RECEBIMENTO'].notna()
+        _recebido_e_saldo(df, base)
+        return df.iloc[0]
+
+    def test_sem_decisao_fica_em_aberto(self):
+        r = self._rodar(self._df(), {})
+        self.assertTrue(r['EM_ABERTO'])
+        self.assertAlmostEqual(r['VALOR_ABERTO'], 6840.0)
+        self.assertFalse(r['RECEBIDA'])
+
+    def test_usar_conta_como_recebido_no_vencimento(self):
+        from types import SimpleNamespace
+        r = self._rodar(self._df(), {308875: SimpleNamespace(usar=True, data=None)})
+        self.assertTrue(r['RECEBIDA'])
+        self.assertAlmostEqual(r['VALOR_REC'], 6840.0)
+        self.assertFalse(r['EM_ABERTO'])
+
+    def test_usar_em_data_de_outro_mes_nao_entra_neste(self):
+        import datetime as dt
+        from types import SimpleNamespace
+        r = self._rodar(self._df(), {308875: SimpleNamespace(usar=True, data=dt.date(2027, 1, 10))})
+        self.assertFalse(r['RECEBIDA'])
+        self.assertFalse(r['EM_ABERTO'])
+
+    def test_sga_mostra_recebido_continua_como_antes(self):
+        r = self._rodar(self._df(TOTALREC_SGA=6840.0), {})
+        self.assertFalse(r['EM_ABERTO'])

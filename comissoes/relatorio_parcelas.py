@@ -191,7 +191,7 @@ def competencia_py(data: dt.date | None, vencimento: dt.date | None) -> dt.date 
     return data
 
 
-def _sql(data_inicio: str, data_fim: str, base: str = 'recebimento') -> str:
+def _sql(data_inicio: str, data_fim: str, base: str = 'recebimento', titulos_extra=()) -> str:
     grupos = ','.join(str(g) for g in GRUPOS_ALMOX_AGRO)
     if base == 'emissao':
         # Recebimento em qualquer data; o período é a emissão da nota.
@@ -209,6 +209,9 @@ def _sql(data_inicio: str, data_fim: str, base: str = 'recebimento') -> str:
       )"""
         if base == 'ambos':
             filtro_periodo = f"({filtro_periodo} OR CAST(NF.NFDATA AS DATE) BETWEEN '{data_inicio}' AND '{data_fim}')"
+    if titulos_extra:
+        # Baixa sem data que a gestão mandou contar numa data deste período (DecisaoBaixaSemData).
+        filtro_periodo = f"({filtro_periodo} OR CR.CRNUM IN ({','.join(str(int(x)) for x in titulos_extra)}))"
     return f"""
     SELECT{_SQL_REP_COLUNAS}
         CLI.CLICOD                           AS CLIENTE_CODIGO,
@@ -265,6 +268,12 @@ def _sql(data_inicio: str, data_fim: str, base: str = 'recebimento') -> str:
             WHERE IR.IRECCR = CR.CRNUM
               AND NOT {_rec_valido('REC')}), 0) AS BAIXA_DEVOLUCAO,
         CR.CRTOTAL                           AS TOTAL_TITULO,
+        -- Baixa SEM DATA (item de recebimento sem cabeçalho) e o recebido que o próprio SGA mostra (23/12/2026).
+        COALESCE((SELECT SUM(IR.IRECVALOR) FROM ITEMRECEBIMENTO IR
+            WHERE IR.IRECCR = CR.CRNUM AND IR.IRECREC < 0), 0) AS RECEBIDO_SEM_DATA,
+        (SELECT MIN(IR.IRECREC) FROM ITEMRECEBIMENTO IR
+            WHERE IR.IRECCR = CR.CRNUM AND IR.IRECREC < 0)     AS LOTE_SEM_DATA,
+        CR.CRTOTALREC                        AS TOTALREC_SGA,
         -- Soma dos títulos da nota: o peso desta parcela é CRTOTAL ÷ essa soma (04/12/2026).
         -- Boleto criado por carga (simples faturamento) nem sempre tem o mesmo valor.
         (SELECT SUM(CR2.CRTOTAL) FROM DUPLICATA D2
@@ -522,6 +531,72 @@ def _data_br(valor) -> str:
     return valor.strftime('%d/%m/%Y')
 
 
+# ── Baixa sem data que o SGA não reconhece (23/12/2026) ──────────────────────
+# Item de recebimento sem cabeçalho (IRECREC negativo, "lote") num título que o próprio SGA
+# mostra com R$ 0 recebido (CRTOTALREC = 0). Ex.: lote -17973, NF 802929 da Bageense.
+# Antes o relatório contava como pago: o título saía do "em aberto" e, sem data, nunca
+# entrava no recebido — sumia. Agora fica em aberto, a menos que a gestão decida usá-lo
+# no cálculo (DecisaoBaixaSemData), numa data escolhida (vazia = vencimento).
+
+def tratar_baixa_sem_data(df: pd.DataFrame, decisoes: dict, data_inicio: str, data_fim: str, base: str) -> pd.DataFrame:
+    if 'RECEBIDO_SEM_DATA' not in df or not len(df):
+        df['SEM_DATA_PEND'] = False
+        df['SEM_DATA_USAR'] = False
+        return df
+    df = df.copy()
+    sem_data = pd.to_numeric(df['RECEBIDO_SEM_DATA'], errors='coerce').fillna(0)
+    rec_sga = pd.to_numeric(df['TOTALREC_SGA'], errors='coerce').fillna(0)
+    pend = (sem_data > 0.004) & (rec_sga <= 0.01)
+    usar = pend & df['TITULO'].map(lambda t: bool(decisoes.get(int(t)) and decisoes[int(t)].usar))
+    df['SEM_DATA_PEND'] = pend
+    df['SEM_DATA_USAR'] = usar
+    fora = pend & ~usar
+    df.loc[fora, 'RECEBIDO_TITULO'] = (df.loc[fora, 'RECEBIDO_TITULO'] - sem_data[fora]).clip(lower=0)
+    if usar.any():
+        inicio, fim = dt.date.fromisoformat(data_inicio), dt.date.fromisoformat(data_fim)
+        venc = pd.to_datetime(df['VENCIMENTO'], errors='coerce').dt.date
+        for i in df.index[usar]:
+            d = decisoes[int(df.at[i, 'TITULO'])].data or venc[i]
+            if not d:
+                continue
+            atual = pd.to_datetime(df.at[i, 'DATA_RECEBIMENTO'], errors='coerce')
+            if base == 'emissao':
+                if pd.isna(atual):
+                    df.at[i, 'DATA_RECEBIMENTO'] = d
+            elif inicio <= d <= fim:
+                df.at[i, 'RECEBIDO_JANELA'] = float(df.at[i, 'RECEBIDO_JANELA']) + float(sem_data[i])
+                df.at[i, 'REC_OUTROS'] = float(df.at[i, 'REC_OUTROS']) + float(sem_data[i])
+                if pd.isna(atual) or atual.date() < d:
+                    df.at[i, 'DATA_RECEBIMENTO'] = d
+    return df
+
+
+def lista_baixa_sem_data(df: pd.DataFrame, decisoes: dict) -> list:
+    """Um item por título com baixa sem data pendente (para a tela decidir)."""
+    if 'SEM_DATA_PEND' not in df or not len(df):
+        return []
+    pend = df[df['SEM_DATA_PEND']]
+    saida = []
+    for titulo, g in pend.groupby('TITULO', sort=False):
+        r = g.iloc[0]
+        d = decisoes.get(int(titulo))
+        saida.append({
+            'titulo': int(titulo), 'representante': r['REPRESENTANTE'], 'cliente': r['CLIENTE_NOME'],
+            'notas': sorted({int(x) for x in g['NOTA_FISCAL']}),
+            'parcela': f"{int(r['PARCELA_NUM_EXIB'])}/{int(r['PARCELA_TOT_EXIB'])}",
+            'emissao': _data_br(r['DATA_EMISSAO']), 'vencimento': _data_br(r['VENCIMENTO']),
+            'valor_titulo': round(float(r['TOTAL_TITULO']), 2), 'valor_sem_data': round(float(r['RECEBIDO_SEM_DATA']), 2),
+            'valor_rep': round(float(g['VALOR'].sum()), 2), 'recebido_sga': round(float(r['TOTALREC_SGA'] or 0), 2),
+            'lote': int(r['LOTE_SEM_DATA']) if pd.notna(r['LOTE_SEM_DATA']) else None,
+            'usar': bool(d and d.usar), 'data': d.data.isoformat() if d and d.data else None,
+            'observacao': d.observacao if d else '',
+            'decidido_por': ((d.alterado_por or d.criado_por).get_full_name() or (d.alterado_por or d.criado_por).username)
+            if d and (d.alterado_por or d.criado_por) else '',
+        })
+    saida.sort(key=lambda x: (x['representante'], x['vencimento'][6:] + x['vencimento'][3:5] + x['vencimento'][:2]))
+    return saida
+
+
 # Comissão por representante: só Admin, Master e vendasAgro (05/10/2026). Antes não
 # exigia nem login — o DEFAULT_PERMISSION_CLASSES do projeto está vazio.
 GRUPOS_RELATORIO = ('Admin', 'Master', 'vendasAgro')
@@ -548,7 +623,9 @@ def relatorio_vendas_parcelas(request):
     if base not in ('emissao', 'ambos'):
         base = 'recebimento'
 
-    df = pd.read_sql(_sql(data_inicio, data_fim, base), engine)
+    decisoes = ajustes_parcelas.decisoes_baixa_sem_data()
+    extra = [t for t, d in decisoes.items() if d.usar and d.data and data_inicio <= d.data.isoformat() <= data_fim]
+    df = pd.read_sql(_sql(data_inicio, data_fim, base, extra), engine)
     df_dev_periodo = pd.read_sql(_sql_devolucoes_periodo(data_inicio, data_fim, base), engine)
     df_canc = pd.read_sql(_sql_canceladas(data_inicio, data_fim), engine)
     taxa = _taxa_comissao()
@@ -566,6 +643,7 @@ def relatorio_vendas_parcelas(request):
         })
 
     df = aplicar_representante(df)
+    df = tratar_baixa_sem_data(df, decisoes, data_inicio, data_fim, base)
     df['CLIENTE_NOME'] = df['CLIENTE_NOME'].fillna('').str.strip()
     df['DESCRICAO'] = df['DESCRICAO'].fillna('').str.strip()
 
@@ -632,6 +710,8 @@ def relatorio_vendas_parcelas(request):
 
     if filtro_rep:
         df = df[df['REPRESENTANTE'] == filtro_rep]
+    baixas_sem_data = lista_baixa_sem_data(df, decisoes)
+    if filtro_rep:
         if len(df_dev_periodo):
             df_dev_periodo = df_dev_periodo[df_dev_periodo['REPRESENTANTE'] == filtro_rep]
         if len(df_canc):
@@ -688,6 +768,9 @@ def relatorio_vendas_parcelas(request):
                     # Nota lançada no SGA com o master no lugar deste representante (corrigir lá).
                     'rep_sga': r['REP_ORIGINAL'] if r['REP_CORRIGIDO'] else None,
                 }
+                if r.get('SEM_DATA_PEND'):
+                    base_linha['sem_data'] = {'lote': int(r['LOTE_SEM_DATA']) if pd.notna(r['LOTE_SEM_DATA']) else None,
+                                              'valor': round(float(r['RECEBIDO_SEM_DATA']), 2), 'usar': bool(r['SEM_DATA_USAR'])}
                 if r['RECEBIDA']:
                     linha = dict(base_linha, valor=float(r['VALOR_REC']), quantidade=float(r['QUANT_REC']),
                                  parcial=bool(r['VALOR_REC'] < r['VALOR'] - 0.01))
@@ -833,6 +916,7 @@ def relatorio_vendas_parcelas(request):
         # Contagens refeitas pelas linhas (os ajustes manuais mudam o que entra).
         'totais': _totais_das_linhas(representantes, totais) if mudou else totais,
         'pode_ajustar': ajustes_parcelas.pode_ajustar(user),
+        'baixas_sem_data': baixas_sem_data,
     })
 
 
