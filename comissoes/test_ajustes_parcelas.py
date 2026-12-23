@@ -120,3 +120,17 @@ class ApiTests(TestCase):
         r = self.c.post('/comissoes/ajustes_parcelas/', {'cliente': 'X', 'valor': '100', 'representante': 'ZE',
                                                               'data_recebimento': '2026-12-10'}, format='json')
         self.assertEqual(r.status_code, 201, r.data)
+
+
+class NotaSgaPermissaoTests(TestCase):
+    """23/12/2026: busca da nota no SGA para o lançamento manual (o SGA em si não é chamado aqui)."""
+    def test_so_gestao_e_numero_valido(self):
+        from django.contrib.auth.models import Group, User
+        from rest_framework.test import APIClient
+        c = APIClient()
+        c.force_authenticate(User.objects.create_user('rep', password='x'))
+        self.assertEqual(c.get('/comissoes/ajustes_parcelas/nota_sga/?nf=1').status_code, 403)
+        u = User.objects.create_user('gestao', password='x')
+        u.groups.add(Group.objects.create(name='comissoesAgroAjuste'))
+        c.force_authenticate(u)
+        self.assertEqual(c.get('/comissoes/ajustes_parcelas/nota_sga/?nf=abc').status_code, 400)

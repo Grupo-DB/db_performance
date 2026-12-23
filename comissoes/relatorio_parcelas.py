@@ -877,3 +877,120 @@ def _totais_vazios():
         'clientes': 0, 'notas': 0, 'parcelas_recebidas': 0, 'parcelas_abertas': 0,
         'venda_direta': {'recebido': 0.0, 'aberto': 0.0, 'notas': 0}, 'notas_corrigidas': 0,
     }
+
+
+# ── Buscar nota no SGA para o lançamento manual (23/12/2026) ─────────────────
+# O comercial digita o número da nota e a tela preenche cliente, representante, item,
+# quantidade, valor da parcela e datas. Vale qualquer nota de venda normal (NFSIT=1),
+# mesmo fora do agro; `no_relatorio` avisa quando a parcela já vem do SGA no relatório
+# (lançar à mão em cima duplicaria — o certo é Ajustar a linha).
+
+def _sql_nota(numero: int) -> str:
+    grupos = ','.join(str(g) for g in GRUPOS_ALMOX_AGRO)
+    return f"""
+    SELECT{_SQL_REP_COLUNAS}
+        NF.NFCOD                             AS NFCOD,
+        NF.NFFIL                             AS FILIAL,
+        CLI.CLICOD                           AS CLIENTE_CODIGO,
+        CLI.CLINOME                          AS CLIENTE_NOME,
+        NF.NFNUM                             AS NOTA_FISCAL,
+        CAST(NF.NFDATA AS DATE)              AS DATA_EMISSAO,
+        INFNUM                               AS ITEM,
+        ESTQNOME                             AS DESCRICAO,
+        INFQUANT                             AS QUANT_NOTA,
+        INFTOTAL                             AS TOTAL_NOTA,
+        CASE WHEN GALMPRODVENDA = 'S' AND SUBSTRING(NOPFLAGNF,1,1) = 'S' AND SUBSTRING(NOPFLAGNF,25,1) = 'N'
+                  AND NF.NFSNF NOT IN (8) AND ESTQGALM IN ({grupos})
+             THEN 1 ELSE 0 END               AS ENTRA_RELATORIO
+    FROM NOTAFISCAL NF
+    JOIN CLIENTE CLI          ON CLICOD = NF.NFCLI
+    JOIN ITEMNOTAFISCAL       ON INFNFCOD = NF.NFCOD
+    JOIN ESTOQUE ESTQ         ON ESTQCOD = INFESTQ
+    JOIN NATUREZAOPERACAO     ON NOPCOD = INFNOP
+    JOIN GRUPOALMOXARIFADO    ON GALMCOD = ESTQGALM
+    {_SQL_REP_JOINS}
+    WHERE NF.NFSIT = 1 AND NF.NFNUM = {int(numero)}
+    ORDER BY NF.NFDATA DESC, INFNUM
+    """
+
+
+def _sql_titulos_nota(nfcods) -> str:
+    lista = ','.join(str(int(c)) for c in nfcods)
+    return f"""
+    SELECT D.DUPNFCOD AS NFCOD, D.DUPNUM AS TITULO, D.DUPPARNUM AS PARCELA_NUM, D.DUPPARTOT AS PARCELA_TOT,
+           CAST(CR.CRVENC AS DATE) AS VENCIMENTO, CR.CRTOTAL AS TOTAL_TITULO,
+           COALESCE((SELECT SUM(IR.IRECVALOR) FROM ITEMRECEBIMENTO IR WHERE IR.IRECCR = CR.CRNUM), 0) AS RECEBIDO,
+           (SELECT MAX(CAST(REC.RECDATA AS DATE)) FROM ITEMRECEBIMENTO IR
+               JOIN RECEBIMENTO REC ON REC.RECNUM = IR.IRECREC WHERE IR.IRECCR = CR.CRNUM) AS DATA_RECEBIMENTO
+    FROM DUPLICATA D
+    JOIN CONTARECEBER CR ON CR.CRNUM = D.DUPNUM
+    WHERE D.DUPNFCOD IN ({lista})
+    ORDER BY D.DUPNFCOD, D.DUPPARNUM
+    """
+
+
+def _num(v, casas=2):
+    try:
+        return round(float(v), casas) if v is not None and not pd.isna(v) else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _iso(v):
+    if v is None or (not isinstance(v, str) and pd.isna(v)):
+        return None
+    return v.isoformat() if hasattr(v, 'isoformat') else str(v)[:10]
+
+
+def buscar_nota_sga(numero: int) -> list:
+    """Notas de venda com esse número (pode haver uma por filial), com itens e parcelas."""
+    itens = pd.read_sql(_sql_nota(numero), engine)
+    if not len(itens):
+        return []
+    itens = aplicar_representante(itens)
+    titulos = pd.read_sql(_sql_titulos_nota(itens['NFCOD'].unique()), engine)
+    notas = []
+    for nfcod, g in itens.groupby('NFCOD', sort=False):
+        t = titulos[titulos['NFCOD'] == nfcod]
+        total_nf = float(g['TOTAL_NOTA'].sum())
+        soma_titulos = float(t['TOTAL_TITULO'].sum()) if len(t) else 0.0
+        partot_nota = int(t['PARCELA_TOT'].max()) if len(t) and pd.notna(t['PARCELA_TOT'].max()) else 1
+        # Mesmo peso do relatório (_peso_parcela): título ÷ soma dos títulos; se faltam boletos, ÷ o maior.
+        divisor = max(soma_titulos, total_nf) if len(t) < partot_nota else soma_titulos
+        parcelas = []
+        for _, x in t.iterrows():
+            partot = int(x['PARCELA_TOT'] or 1) or 1
+            parnum = int(x['PARCELA_NUM'] or 1) or 1
+            peso = float(x['TOTAL_TITULO']) / divisor if divisor > 0.01 else 1.0 / partot
+            recebida = float(x['RECEBIDO']) >= float(x['TOTAL_TITULO']) - 0.01
+            parcelas.append({
+                'parcela': f'{parnum}/{partot}', 'parcela_num': parnum, 'titulo': int(x['TITULO']),
+                'vencimento': _iso(x['VENCIMENTO']), 'valor_titulo': _num(x['TOTAL_TITULO']),
+                'recebido': _num(x['RECEBIDO']), 'data_recebimento': _iso(x['DATA_RECEBIMENTO']),
+                'recebida': recebida, 'peso': round(min(max(peso, 0), 1), 6),
+            })
+        r0 = g.iloc[0]
+        notas.append({
+            'nota_fiscal': int(r0['NOTA_FISCAL']), 'filial': int(r0['FILIAL']) if pd.notna(r0['FILIAL']) else None,
+            'data_emissao': _iso(r0['DATA_EMISSAO']), 'cliente_codigo': int(r0['CLIENTE_CODIGO']),
+            'cliente': str(r0['CLIENTE_NOME'] or '').strip(), 'representante': str(r0['REPRESENTANTE'] or '').strip(),
+            'total': round(total_nf, 2),
+            'itens': [{
+                'item': int(x['ITEM']), 'descricao': str(x['DESCRICAO'] or '').strip(), 'quantidade': _num(x['QUANT_NOTA'], 3),
+                'total': _num(x['TOTAL_NOTA']), 'no_relatorio': bool(int(x['ENTRA_RELATORIO'])) and bool(parcelas),
+                'chaves': [ajustes_parcelas.chave_linha(x['ITEM'], p['parcela_num'], p['recebida']) for p in parcelas],
+            } for _, x in g.iterrows()],
+            'parcelas': parcelas,
+        })
+    return notas
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def nota_sga_parcelas(request):
+    if not ajustes_parcelas.pode_ajustar(request.user):
+        return Response({'detail': 'Só a gestão pode lançar no relatório.'}, status=403)
+    numero = str(request.query_params.get('nf') or '').strip()
+    if not numero.isdigit() or len(numero) > 9:
+        return Response({'detail': 'Informe o número da nota.'}, status=400)
+    return Response({'notas': buscar_nota_sga(int(numero))})
