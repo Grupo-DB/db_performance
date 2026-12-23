@@ -153,6 +153,9 @@ def importar(payload: dict, user=None) -> dict:
     for w in payload.get('licencas') or []:
         tipo = w.get('tipo') if w.get('tipo') in dict(ContaLicenca.TIPOS) else 'OUTRO'
         conta, _ = ContaLicenca.objects.get_or_create(tipo=tipo, nome=_txt(w.get('conta'), 120) or 'Sem conta')
+        if _int(w.get('vagas_conta')) and conta.vagas is None:
+            conta.vagas = _int(w.get('vagas_conta'))
+            conta.save(update_fields=['vagas'])
         vaga, ocupante = _txt(w.get('vaga'), 30), _txt(w.get('ocupante'), 150)
         if not ocupante:
             continue
