@@ -13,6 +13,10 @@ class AcompanhamentoOC(models.Model):
     atualizado_por = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                        related_name='+')
     atualizado_em = models.DateTimeField(auto_now=True)
+    # 23/12/2026: quem escreveu a observação e quando (atualizado_* muda também com pagamento/previsão).
+    observacao_por = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                       related_name='+')
+    observacao_em = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name = 'acompanhamento de ordem de compra'

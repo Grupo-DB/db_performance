@@ -287,3 +287,35 @@ class SincronizarSgaTests(TestCase):
         with mock.patch.object(erp, 'remessas_conserto', side_effect=erp.ErpIndisponivel('x')):
             r = self.c.get('/poscompra/consertos/')
         self.assertEqual((r.status_code, r.json()['sga_ok']), (200, False))
+
+
+class FilialAprovacaoObsTests(TestCase):
+    """23/12/2026: filial, reprovadas, data de aprovação e autor da observação."""
+
+    def test_filial_situacao_e_aprovada_em(self):
+        o = erp._ordem(_linha(fil=0, fil_nome=None, aprov=2, data_aprov=datetime(2026, 12, 23, 9, 43)))
+        self.assertEqual((o['filial_nome'], o['situacao_aprov'], o['aprovada']), ('Matriz', 'reprovada', False))
+        self.assertEqual(o['aprovada_em'], '2026-12-23T09:43:00')
+        o = erp._ordem(_linha(fil=3, fil_nome='F08 - UP ATM ', aprov=0, data_aprov=datetime(1899, 12, 30)))
+        self.assertEqual((o['filial_nome'], o['situacao_aprov'], o['aprovada_em']), ('F08 - UP ATM', 'aguardando', None))
+
+    def test_base_aprovacao_usa_pcodataaprov(self):
+        with mock.patch.object(erp, '_rows', return_value=[]) as rows, mock.patch.object(erp, '_cacheado', side_effect=lambda k, t, f: f()):
+            erp.ordens(date(2026, 12, 23), date(2026, 12, 23), 'aprovacao')
+        sql = rows.call_args_list[0].args[0]
+        self.assertIn('P.PCODATAAPROV >= :ini', sql)
+        self.assertIn('PCOSITAPROV IN (1, 2)', sql)
+
+    def test_autor_da_observacao(self):
+        c = APIClient()
+        u = User.objects.create_user('ryan', password='x')
+        u.groups.add(Group.objects.get_or_create(name='comprasComprador')[0])
+        c.force_authenticate(u)
+        c.put('/poscompra/ordens/145000/acompanhamento/', {'observacao': 'não comprar no momento'}, format='json')
+        a = AcompanhamentoOC.objects.get(oc=145000)
+        self.assertEqual(a.observacao_por, u)
+        self.assertIsNotNone(a.observacao_em)
+        em = a.observacao_em
+        c.put('/poscompra/ordens/145000/acompanhamento/', {'pagamento': 'PIX'}, format='json')
+        a.refresh_from_db()
+        self.assertEqual(a.observacao_em, em)  # pagamento não mexe no autor da observação

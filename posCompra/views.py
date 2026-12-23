@@ -60,8 +60,10 @@ def _usuario(u):
 
 def _acomp_dict(a: AcompanhamentoOC | None) -> dict:
     if not a:
-        return {'pagamento': '', 'observacao': '', 'previsao_manual': None, 'atualizado_em': None, 'atualizado_por': None}
+        return {'pagamento': '', 'observacao': '', 'previsao_manual': None, 'atualizado_em': None, 'atualizado_por': None,
+                'observacao_em': None, 'observacao_por': None}
     return {'pagamento': a.pagamento, 'observacao': a.observacao,
+            'observacao_em': a.observacao_em, 'observacao_por': _usuario(a.observacao_por),
             'previsao_manual': a.previsao_manual.isoformat() if a.previsao_manual else None,
             'atualizado_em': a.atualizado_em, 'atualizado_por': _usuario(a.atualizado_por)}
 
@@ -87,12 +89,13 @@ class Base(APIView):
 class OrdensView(Base):
     def get(self, request):
         inicio, fim = periodo(request.query_params)
-        ordens = erp.ordens(inicio, fim)
+        base = request.query_params.get('base', 'emissao')
+        ordens = erp.ordens(inicio, fim, base)
         acomps = {a.oc: a for a in AcompanhamentoOC.objects.filter(oc__in=[o['oc'] for o in ordens])
-                  .select_related('atualizado_por')}
+                  .select_related('atualizado_por', 'observacao_por')}
         out = [_mesclar(o, acomps.get(o['oc'])) for o in ordens]
         return Response({
-            'inicio': inicio, 'fim': fim, 'ordens': out,
+            'inicio': inicio, 'fim': fim, 'base': 'aprovacao' if base == 'aprovacao' else 'emissao', 'ordens': out,
             'compradores': sorted({o['comprador'] for o in ordens if o['comprador']}),
             'pode_editar': _no_grupo(request.user, GRUPOS_EDITAR),
             'gerado_em': timezone.now(),
@@ -105,7 +108,7 @@ class OrdemView(Base):
         if not o:
             return Response({'detail': f'Ordem de compra {oc} não encontrada no SGA (ou não é uma ordem emitida).'},
                             status=404)
-        a = AcompanhamentoOC.objects.select_related('atualizado_por').filter(oc=oc).first()
+        a = AcompanhamentoOC.objects.select_related('atualizado_por', 'observacao_por').filter(oc=oc).first()
         return Response({**_mesclar(o, a), 'pode_editar': _no_grupo(request.user, GRUPOS_EDITAR)})
 
 
@@ -135,6 +138,9 @@ class AcompanhamentoView(Base):
         if not campos:
             return Response({'detail': 'Nada para gravar (pagamento, observacao ou previsao).'}, status=400)
         a, _ = AcompanhamentoOC.objects.get_or_create(oc=oc)
+        if 'observacao' in campos and campos['observacao'] != a.observacao:
+            a.observacao_por = request.user if campos['observacao'] else None
+            a.observacao_em = timezone.now() if campos['observacao'] else None
         for k, v in campos.items():
             setattr(a, k, v)
         a.atualizado_por = request.user

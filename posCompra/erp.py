@@ -25,7 +25,8 @@ CACHE = 2 * 60
 _ITENS_VALIDOS = '(IP.IPCOPCOOC = 0 OR IP.IPCOPCOOC = IP.IPCOPCO)'
 
 _SQL_ORDENS = f"""
-SELECT P.PCOCOD oc, P.PCODATAORDEM emitida, P.PCOPRODSERV ps, P.PCOSITAPROV aprov, P.PCOFIL fil,
+SELECT P.PCOCOD oc, P.PCODATAORDEM emitida, P.PCOPRODSERV ps, P.PCOSITAPROV aprov, P.PCOFIL fil, FL.FILSIGLA fil_nome,
+       P.PCODATAAPROV data_aprov,
        FO.FUNNOME comprador, F.FORNOME fornecedor, F.FORNOMEFANT fantasia, F.FORCNPJCPF cnpj,
        C.CIDNOME cidade, UF.ESTUF uf,
        P.PCODESCPAG cond_pag, CAST(P.PCOOBS AS varchar(4000)) obs_sga, P.PCOTOTAL total,
@@ -34,6 +35,7 @@ SELECT P.PCOCOD oc, P.PCODATAORDEM emitida, P.PCOPRODSERV ps, P.PCOSITAPROV apro
        PRI.nome primeiro, Q.EQPNOME eqp_nome, CC.CCNOME cc_nome, FR.FUNNOME solicitante,
        NF.rec_s, NF.rec_p, NF.nfs, NF.nfs_pend
 FROM PROCESSOCOMPRA P
+LEFT JOIN FILIAL FL ON FL.FILCOD = P.PCOFIL
 LEFT JOIN FUNCIONARIO FO ON FO.FUNCOD = P.PCOFUNORDEM
 LEFT JOIN FORNECEDOR F ON F.FORCOD = P.PCOFOR
 LEFT JOIN CIDADE C ON C.CIDCOD = F.FORCIDADE
@@ -63,7 +65,7 @@ OUTER APPLY (
     JOIN ITEMNOTAFISCALENTRADA INFE ON INFE.INFECOD = FA.FIPCOINFE
     JOIN NOTAFISCALENTRADA N ON N.NFECOD = INFE.INFENFE
     WHERE IP.IPCOPCO = P.PCOCOD AND {_ITENS_VALIDOS} AND N.NFESIT IN (0, 1, 3)) NF
-WHERE P.PCOSIT = 1 AND P.PCOSITAPROV <> 2 AND {{onde}}
+WHERE P.PCOSIT = 1 AND {{onde}}
 ORDER BY P.PCOCOD DESC
 """
 
@@ -229,7 +231,13 @@ def _ordem(r: dict) -> dict:
         'emitida': r['emitida'].isoformat() if r.get('emitida') else None,
         'tipo': 'Serviço' if servico else 'Item',
         'aprovada': int(r.get('aprov') or 0) == 1,
+        # 23/12/2026: reprovadas (PCOSITAPROV 2) também vêm; a tela esconde até pedir no filtro de aprovação.
+        'situacao_aprov': {1: 'aprovada', 2: 'reprovada'}.get(int(r.get('aprov') or 0), 'aguardando'),
+        'aprovada_em': r['data_aprov'].isoformat() if r.get('data_aprov') and r['data_aprov'].year > 1900
+                       and int(r.get('aprov') or 0) in (1, 2) else None,
         'filial': r.get('fil'),
+        # PCOFIL 0 = a matriz da empresa (Caçapava do Sul); as outras pela sigla da FILIAL.
+        'filial_nome': _txt(r.get('fil_nome')) or ('Matriz' if not r.get('fil') else f"Filial {r.get('fil')}"),
         'comprador': _txt(r.get('comprador')),
         'fornecedor': _txt(r.get('fornecedor')),
         # Fantasia só quando tem letra e não repete a razão social ("********" existe no cadastro).
@@ -258,17 +266,22 @@ def _ordem(r: dict) -> dict:
     }
 
 
-def ordens(inicio: date, fim: date) -> list[dict]:
-    """Ordens emitidas no período (PCODATAORDEM)."""
+def ordens(inicio: date, fim: date, base: str = 'emissao') -> list[dict]:
+    """Ordens emitidas no período (PCODATAORDEM) ou, com base='aprovacao' (23/12/2026), aprovadas/reprovadas
+    no período (PCODATAAPROV) — para o comprador ver o que liberou hoje sem atualizar o SGA."""
     ini = datetime.combine(inicio, datetime.min.time())
     fim_ = datetime.combine(fim + timedelta(days=1), datetime.min.time())
+    base = 'aprovacao' if base == 'aprovacao' else 'emissao'
+    coluna = 'P.PCODATAAPROV' if base == 'aprovacao' else 'P.PCODATAORDEM'
 
     def buscar():
-        onde = 'P.PCODATAORDEM >= :ini AND P.PCODATAORDEM < :fim'
+        onde = f'{coluna} >= :ini AND {coluna} < :fim'
+        if base == 'aprovacao':
+            onde += ' AND P.PCOSITAPROV IN (1, 2)'
         lista = [_ordem(r) for r in _rows(_SQL_ORDENS.format(onde=onde), ini=ini, fim=fim_)]
         _resumir_aprovacao(lista, _rows(_SQL_APROV_RESUMO.format(onde=onde), ini=ini, fim=fim_))
         return lista
-    return _cacheado(f'poscompra:ordens:{inicio.isoformat()}:{fim.isoformat()}', CACHE, buscar)
+    return _cacheado(f'poscompra:ordens2:{base}:{inicio.isoformat()}:{fim.isoformat()}', CACHE, buscar)
 
 
 def ordem(oc: int) -> dict | None:
