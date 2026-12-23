@@ -104,3 +104,63 @@ class InventarioTests(Base):
         w = TratamentoDados.objects.get(nome='Atendimento por WhatsApp')
         self.assertEqual((w.prazo_meses, w.situacao), (24, 'RASCUNHO'))
         self.assertFalse(w.rotina_automatica)
+
+
+class FotosFilialTests(Base):
+    def setUp(self):
+        super().setUp()
+        import shutil, tempfile
+        from .models import PRIVADO
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        antigo = PRIVADO._location
+        PRIVADO._location = self.tmp
+        for p in ('base_location', 'location'):
+            PRIVADO.__dict__.pop(p, None)
+
+        def volta():
+            PRIVADO._location = antigo
+            for p in ('base_location', 'location'):
+                PRIVADO.__dict__.pop(p, None)
+        self.addCleanup(volta)
+        self.ativo = Ativo.objects.create(codigo='900', tipo='NOTEBOOK')
+
+    def _png(self):
+        import io
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        b = io.BytesIO(); Image.new('RGB', (2000, 1000), 'red').save(b, 'PNG')
+        return SimpleUploadedFile('x.png', b.getvalue(), content_type='image/png')
+
+    def test_foto_vira_jpeg_com_miniatura_e_capa(self):
+        r = self.c.post('/ti/fotos/', {'ativo': self.ativo.id, 'arquivo': self._png(), 'legenda': 'frente'}, format='multipart')
+        self.assertEqual(r.status_code, 201, r.content)
+        r2 = self.c.post('/ti/fotos/', {'ativo': self.ativo.id, 'arquivo': self._png()}, format='multipart')
+        mini = self.c.get(f"/ti/fotos/{r.data['id']}/arquivo/?tam=mini")
+        self.assertEqual(mini['Content-Type'], 'image/jpeg')
+        from PIL import Image
+        import io
+        self.assertEqual(max(Image.open(io.BytesIO(mini.content)).size), 320)
+        lista = self.c.get('/ti/ativos/').data
+        item = lista[0] if isinstance(lista, list) else lista['results'][0]
+        self.assertEqual((item['foto_capa'], item['qtd_fotos']), (r.data['id'], 2))
+        self.c.post(f"/ti/fotos/{r2.data['id']}/capa/")
+        lista = self.c.get('/ti/ativos/').data
+        item = lista[0] if isinstance(lista, list) else lista['results'][0]
+        self.assertEqual(item['foto_capa'], r2.data['id'])
+        self.assertEqual(self.c.delete(f"/ti/fotos/{r.data['id']}/").status_code, 204)
+
+    def test_arquivo_que_nao_e_foto(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        r = self.c.post('/ti/fotos/', {'ativo': self.ativo.id, 'arquivo': SimpleUploadedFile('a.png', b'nada', content_type='image/png')}, format='multipart')
+        self.assertEqual(r.status_code, 400)
+
+    def test_lote_e_localizacao(self):
+        from avaliacoes.management.models import Empresa, Filial
+        e = Empresa.objects.create(nome='E', cnpj='1', endereco='x', cidade='x', estado='RS', codigo='1')
+        f = Filial.objects.create(empresa=e, nome='MPA', cnpj='2', endereco='x', cidade='x', estado='RS', codigo='2')
+        r = self.c.post('/ti/ativos/lote/', {'ids': [self.ativo.id], 'filial': f.id, 'setor': 'Expedição'}, format='json')
+        self.assertEqual(r.data['alterados'], 1)
+        r = self.c.patch(f'/ti/ativos/{self.ativo.id}/', {'latitude': '-29.123456', 'longitude': '-51.654321'}, format='json')
+        self.assertEqual((r.data['filial_nome'], r.data['setor'], r.data['latitude']), ('MPA', 'Expedição', '-29.123456'))
+        self.assertEqual(self.c.get('/ti/ativos/filiais/').data, [{'id': f.id, 'nome': 'MPA'}])

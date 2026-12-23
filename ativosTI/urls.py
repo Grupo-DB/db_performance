@@ -2,12 +2,13 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from .views import (
-    AtivoViewSet, AtribuicaoLicencaViewSet, ContaLicencaViewSet, HistoricoResponsavelViewSet, ManutencaoViewSet,
+    AtivoViewSet, AtribuicaoLicencaViewSet, ContaLicencaViewSet, FotoAtivoViewSet, HistoricoResponsavelViewSet, ManutencaoViewSet,
     TratamentoDadosViewSet,
 )
 
 router = DefaultRouter()
 router.register(r'ativos', AtivoViewSet, basename='AtivoTI')
+router.register(r'fotos', FotoAtivoViewSet, basename='FotoAtivoTI')
 router.register(r'manutencoes', ManutencaoViewSet, basename='ManutencaoTI')
 router.register(r'historico', HistoricoResponsavelViewSet, basename='HistoricoResponsavelTI')
 router.register(r'contas', ContaLicencaViewSet, basename='ContaLicencaTI')

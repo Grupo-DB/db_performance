@@ -10,7 +10,15 @@ um inventário de dados pessoais com cronograma de retenção (LGPD).
 from django.conf import settings
 from django.db import models
 
-from avaliacoes.management.models import Colaborador
+from django.core.files.storage import FileSystemStorage
+
+from avaliacoes.management.models import Colaborador, Filial
+
+# Fotos fora do /media público: servidas só pela API, com login e grupo.
+PRIVADO = FileSystemStorage(
+    location=getattr(settings, 'ATIVOS_TI_PRIVADO', settings.BASE_DIR / 'privado' / 'ativos_ti'),
+    base_url=None,
+)
 
 
 class Ativo(models.Model):
@@ -46,7 +54,11 @@ class Ativo(models.Model):
     numero_serie = models.CharField(max_length=60, blank=True, default='')
     cloud_id = models.CharField(max_length=60, blank=True, default='', help_text='Número de série / nuvem do DVR ou câmera.')
 
+    filial = models.ForeignKey(Filial, null=True, blank=True, on_delete=models.SET_NULL, related_name='ativos_ti')
     local = models.CharField(max_length=100, blank=True, default='')
+    # Ponto no mapa (opcional): o celular preenche com "usar minha localização".
+    latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
     local_original = models.CharField(max_length=100, blank=True, default='')
     setor = models.CharField(max_length=80, blank=True, default='')
     responsavel_nome = models.CharField(max_length=120, blank=True, default='')
@@ -73,6 +85,26 @@ class Ativo(models.Model):
 
     def __str__(self):
         return ' '.join(x for x in [self.get_tipo_display(), self.codigo, self.marca, self.modelo] if x)
+
+
+class FotoAtivo(models.Model):
+    """Foto do equipamento. A primeira (menor ordem) é a capa na listagem."""
+    ativo = models.ForeignKey(Ativo, on_delete=models.CASCADE, related_name='fotos')
+    arquivo = models.FileField(upload_to='fotos/%Y/', storage=PRIVADO)
+    miniatura = models.FileField(upload_to='miniaturas/%Y/', storage=PRIVADO, blank=True)
+    legenda = models.CharField(max_length=120, blank=True, default='')
+    ordem = models.PositiveSmallIntegerField(default=0)
+    criado_em = models.DateTimeField(auto_now_add=True)
+    criado_por = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+')
+
+    class Meta:
+        ordering = ['ordem', 'id']
+
+    def delete(self, *args, **kwargs):
+        for f in (self.arquivo, self.miniatura):
+            if f:
+                f.delete(save=False)
+        super().delete(*args, **kwargs)
 
 
 class HistoricoResponsavel(models.Model):
