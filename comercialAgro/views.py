@@ -870,6 +870,39 @@ class CarregadoView(APIView):
             return _erro_sga(exc)
 
 
+class PedidosAcompanhamentoView(APIView):
+    """23/12/2026 — aba Pedidos: acompanhamento pedido a pedido do SGA (itens agro, carregamento, notas).
+
+    ?inicio=&fim= (data do pedido; padrão últimos 90 dias) ou ?abertos=1 (com saldo, 12 meses);
+    ?vendedor= como nas Vendas (gestor/interno sem vendedor = todos os representantes)."""
+    permission_classes = [TemAcesso]
+
+    def get(self, request):
+        hoje = timezone.localdate()
+        q = request.query_params
+        abertos = q.get('abertos') in ('1', 'true')
+        try:
+            inicio = date.fromisoformat(q['inicio']) if q.get('inicio') else hoje - timedelta(days=90)
+            fim = date.fromisoformat(q['fim']) if q.get('fim') else hoje
+        except ValueError:
+            return Response({'detail': 'Data inválida (use AAAA-MM-DD).'}, status=status.HTTP_400_BAD_REQUEST)
+        if fim < inicio:
+            inicio, fim = fim, inicio
+        if (fim - inicio).days > 731:
+            return Response({'detail': 'Período de no máximo 2 anos.'}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            pedidos = erp_agro.acompanhamento_pedidos(_repcods_ou_todos(request), inicio, fim + timedelta(days=1), abertos, hoje)
+        except Exception as exc:
+            return _erro_sga(exc)
+        # Cotação do app que virou o pedido (lançada pelo interno ou achada sozinha no SGA).
+        nums = [p['pedido'] for p in pedidos]
+        cot = {}
+        for c in Cotacao.objects.filter(pedido_sga__in=nums).values('id', 'pedido_sga', 'status'):
+            cot.setdefault(c['pedido_sga'], c)
+        saida = [{**p, 'cotacao': cot.get(p['pedido'])} for p in pedidos]
+        return Response({'inicio': inicio, 'fim': fim, 'abertos': abertos, 'gerado_em': timezone.now(), 'pedidos': saida})
+
+
 # ── Fila do interno ─────────────────────────────────────────────────────────
 
 class FilaView(APIView):

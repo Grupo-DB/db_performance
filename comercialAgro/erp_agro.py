@@ -579,3 +579,157 @@ def carteira_offline(repcods) -> list[dict]:
         l['da_carteira'] = l.get('repcod') in reps
     cache.set(chave, linhas, 3600)
     return linhas
+
+
+# ── Acompanhamento de pedidos (23/12/2026) ───────────────────────────────────
+# Aba "Pedidos" do Comercial Agro: pedido a pedido do SGA (só os itens agro), com a situação de
+# carregamento, as notas/carregamentos e o local de entrega. Levantado no SGA em 23/12/2026:
+# PEDSIT 0 = ativo (o único que carrega e gera nota), 2 = cancelado; 1, 4, 5 e 6 nunca têm despacho
+# nem nota (significado não documentado → "não efetivado"). PEDBLOQ 'S' = bloqueado. PEDFIL é sempre 0
+# no agro; PEDDATAPREV, PEDCULT e PEDPGTOFOBCIF vêm vazios (não servem de filtro).
+# NOTAFISCAL: NFSIT 1 = emitida, 2 = cancelada, 0 com NFNUM < 0 = carregamento ainda não faturado.
+
+SITUACAO_PEDIDO = {0: 'ativo', 2: 'cancelado'}
+
+
+def _status_pedido(p: dict) -> str:
+    if p['situacao'] == 'cancelado':
+        return 'cancelado'
+    if p['situacao'] != 'ativo':
+        return 'nao_efetivado'
+    if p['saldo_t'] <= 0.01:
+        return 'concluido'
+    if p['carregamentos_pendentes']:
+        return 'carregando'
+    return 'parcial' if p['carregado_t'] > 0.01 else 'aberto'
+
+
+def acompanhamento_pedidos(repcods, desde: date, ate: date, abertos: bool = False, hoje: date | None = None) -> list[dict]:
+    """Pedidos agro do período (pela data do pedido), item a item e com as notas.
+
+    `abertos`: ignora o período e traz os pedidos ativos com saldo a carregar dos últimos SALDO_DIAS
+    (o saldo de pedido mais antigo que isso nunca foi baixado no SGA e não é saldo de verdade)."""
+    hoje = hoje or date.today()
+    if abertos:
+        desde, ate = hoje - timedelta(days=SALDO_DIAS), hoje + timedelta(days=1)
+    chave = f'comercialAgro:acomp:{_chave_reps(repcods)}:{desde}:{ate}:{int(abertos)}'
+    em_cache = cache.get(chave)
+    if em_cache is not None:
+        return em_cache
+    filtro = _filtro_reps(repcods)
+    peso = "CASE WHEN E.ESTQPESO > 0 THEN E.ESTQPESO ELSE 1000 END"
+    sit = 'AND P.PEDSIT = 0' if abertos else ''
+    cidade = base._CIDADE_UF.format(col='COALESCE(EC.ECLICIDADE, C.CLICIDADE)')
+    cidade_cli = base._CIDADE_UF.format(col='C.CLICIDADE')
+    onde = f"""E.ESTQGALM IN ({_AGRO}) {filtro} {sit}
+          AND P.PEDDATA >= :desde AND P.PEDDATA < :ate"""
+    linhas = base._limpar(base._rows(f"""
+        SELECT P.PEDNUM pedido, CAST(P.PEDDATA AS DATE) data, P.PEDSIT sit, P.PEDBLOQ bloq,
+               P.PEDREP repcod, R.REPNOME vendedor, P.PEDCLI cliente, C.CLINOME nome, C.CLINOMEFANT fantasia,
+               C.CLICNPJCPF documento, {cidade_cli} cidade_cliente,
+               COALESCE(EC.ECLICOD, 0) local_cod,
+               COALESCE(NULLIF(LTRIM(RTRIM(EC.ECLINOMEFANT)), ''), EC.ECLIENDERECO, C.CLIENDERECO) local_nome,
+               {cidade} local_cidade,
+               P.PEDPGTOPRAZOST prazo_texto, CAST(P.PEDOBS AS varchar(600)) obs, P.PEDRESPFRETE resp_frete,
+               I.IPEDNUM seq, I.IPEDESTQ produto, E.ESTQNOME descricao, ESP.ESPSIGLA unidade,
+               {_TONS} toneladas, I.IPEDQUANT * I.IPEDUNIT valor, {_SALDO_TONS} saldo_t,
+               (I.IPEDQUANTDESP * {peso} / 1000.0) carregado_t,
+               (ISNULL(I.IPEDQUANTCANC, 0) * {peso} / 1000.0) cancelado_t,
+               I.IPEDUNIT * 1000.0 / {peso} preco_t, I.IPEDTABPRECO tabela, I.IPEDDIFTABPRECO dif_tabela
+        FROM PEDIDO P
+        JOIN ITEMPEDIDO I ON I.IPEDPED = P.PEDNUM
+        JOIN ESTOQUE E ON E.ESTQCOD = I.IPEDESTQ
+        LEFT JOIN ESPECIE ESP ON ESP.ESPCOD = E.ESTQESP
+        JOIN CLIENTE C ON C.CLICOD = P.PEDCLI
+        LEFT JOIN REPRESENTANTE R ON R.REPCOD = P.PEDREP
+        LEFT JOIN ENDERECOCLIENTE EC ON EC.ECLICOD = P.PEDECLI AND P.PEDECLI > 0
+        WHERE {onde}
+        ORDER BY P.PEDDATA DESC, P.PEDNUM DESC, I.IPEDNUM
+    """, desde=_d(desde), ate=_d(ate)))
+    notas = base._limpar(base._rows(f"""
+        SELECT N.NFPED pedido, N.NFCOD cod, N.NFNUM num, N.NFSIT sit, N.NFDATA emitida, CAST(N.NFDATACHEGADA AS DATE) criado,
+               LTRIM(RTRIM(ISNULL(N.NFPLACA, ''))) placa, M.MOTNOME motorista, N.NFPESOTOT peso, N.NFTOTAL total,
+               X.natureza, X.flag, X.nop
+        FROM NOTAFISCAL N
+        LEFT JOIN MOTORISTA M ON M.MOTCOD = N.NFMOT AND N.NFMOT > 0
+        -- Natureza da nota pelo 1º item (mesma regra do BI Comercial: flag 1 = faturamento, flag 2 = carregamento).
+        OUTER APPLY (SELECT TOP 1 NO.NOPNOME natureza, NO.NOPFLAGNF flag, NO.NOPCOD nop FROM ITEMNOTAFISCAL INF
+                     JOIN NATUREZAOPERACAO NO ON NO.NOPCOD = INF.INFNOP WHERE INF.INFNFCOD = N.NFCOD ORDER BY INF.INFQUANT DESC) X
+        WHERE N.NFPED IN (SELECT DISTINCT P.PEDNUM FROM PEDIDO P JOIN ITEMPEDIDO I ON I.IPEDPED = P.PEDNUM
+                          JOIN ESTOQUE E ON E.ESTQCOD = I.IPEDESTQ WHERE {onde})
+          AND (N.NFSIT = 1 OR (N.NFSIT = 0 AND N.NFNUM < 0 AND N.NFDATACHEGADA >= :recente))
+        ORDER BY N.NFDATA, N.NFCOD
+    """, desde=_d(desde), ate=_d(ate), recente=_d(hoje - timedelta(days=30))))
+    por_pedido: dict[int, list] = {}
+    for n in notas:
+        pendente = n['sit'] == 0
+        flag = str(n.get('flag') or '')
+        fat = flag[:1] == 'S' and flag[24:25] != 'S'
+        carr = flag[1:2] == 'S' and n.get('nop') != 2
+        por_pedido.setdefault(int(n['pedido']), []).append({
+            'natureza': ' '.join(str(n.get('natureza') or '').split()).title(),
+            # faturamento = nota que fatura (venda futura fatura tudo antes); carregamento = saiu produto
+            'faturamento': fat, 'carregou': carr,
+            'num': abs(int(n['num'] or 0)), 'carregamento': pendente,
+            'data': n['criado'] if pendente else n['emitida'],
+            'placa': n.get('placa') or '', 'motorista': ' '.join(str(n.get('motorista') or '').split()),
+            'peso': round(float(n['peso'] or 0), 3), 'total': round(float(n['total'] or 0), 2),
+        })
+    corte = hoje - timedelta(days=SALDO_DIAS)
+    pedidos_d: dict[int, dict] = {}
+    for l in linhas:
+        num = int(l['pedido'])
+        p = pedidos_d.get(num)
+        if p is None:
+            prazo_txt = (l.get('prazo_texto') or '').strip()
+            ns = por_pedido.get(num, [])
+            p = pedidos_d[num] = {
+                'pedido': num, 'data': l['data'], 'situacao': SITUACAO_PEDIDO.get(l['sit'], 'outro'),
+                'situacao_cod': l['sit'], 'bloqueado': (l.get('bloq') or '').strip().upper() == 'S',
+                'repcod': l.get('repcod'), 'vendedor': ' '.join(str(l.get('vendedor') or '').split()),
+                'cliente': int(l['cliente']), 'nome': ' '.join(str(l.get('nome') or '').split()),
+                'fantasia': ' '.join(str(l.get('fantasia') or '').split()), 'documento': (l.get('documento') or '').strip(),
+                'cidade_cliente': (l.get('cidade_cliente') or '').strip(),
+                'local_cod': int(l.get('local_cod') or 0), 'local_nome': ' '.join(str(l.get('local_nome') or '').split()),
+                'local_cidade': (l.get('local_cidade') or '').strip(),
+                'prazo_texto': prazo_txt, 'prazo': regras.prazo_em_dias(prazo_txt),
+                'obs': ' '.join(str(l.get('obs') or '').split()),
+                'toneladas': 0.0, 'valor': 0.0, 'saldo_t': 0.0, 'carregado_t': 0.0, 'cancelado_t': 0.0,
+                'saldo_antigo': l['data'] < corte, 'itens': [],
+                'notas': [n for n in ns if not n['carregamento']],
+                'carregamentos_pendentes': [n for n in ns if n['carregamento']],
+            }
+        saldo = max(0.0, float(l['saldo_t'] or 0)) if p['situacao'] == 'ativo' else 0.0
+        item = {
+            'seq': l.get('seq'), 'produto': l.get('produto'), 'descricao': (l.get('descricao') or '').strip(),
+            'unidade': (l.get('unidade') or '').strip(),
+            'toneladas': round(float(l['toneladas'] or 0), 2), 'valor': round(float(l['valor'] or 0), 2),
+            'saldo_t': round(saldo, 2), 'carregado_t': round(float(l['carregado_t'] or 0), 2),
+            'cancelado_t': round(float(l['cancelado_t'] or 0), 2), 'preco_t': round(float(l['preco_t'] or 0), 2),
+            'tabela': (l.get('tabela') or '').strip().upper() == 'S',
+            'dif_tabela': round(float(l['dif_tabela'] or 0), 2),
+        }
+        p['itens'].append(item)
+        for k in ('toneladas', 'valor', 'saldo_t', 'carregado_t', 'cancelado_t'):
+            p[k] += item[k]
+    out = []
+    for p in pedidos_d.values():
+        for k in ('toneladas', 'saldo_t', 'carregado_t', 'cancelado_t'):
+            p[k] = round(p[k], 2)
+        p['valor'] = round(p['valor'], 2)
+        p['preco_medio_t'] = round(p['valor'] / p['toneladas'], 2) if p['toneladas'] else None
+        p['pct_carregado'] = round(min(100.0, 100 * p['carregado_t'] / p['toneladas']), 1) if p['toneladas'] else 0.0
+        p['status'] = _status_pedido(p)
+        # Sobra de balança: carregou quase tudo e ficou um resto pequeno (até 1 t ou 3% do pedido).
+        p['residuo'] = p['status'] == 'parcial' and p['saldo_t'] <= max(1.0, 0.03 * p['toneladas'])
+        datas = [n['data'] for n in p['notas'] if n['data']]
+        p['ultima_nota'] = max(datas) if datas else None
+        p['dias'] = (hoje - p['data']).days
+        # Venda futura: nota de Simples Faturamento (fatura sem sair produto) e o produto vai por remessa.
+        p['venda_futura'] = any(n['faturamento'] and not n['carregou'] for n in p['notas'])
+        p['produtos'] = sorted({i['descricao'] for i in p['itens']})
+        if abertos and p['status'] not in ('aberto', 'parcial', 'carregando'):
+            continue
+        out.append(p)
+    cache.set(chave, out, 120)
+    return out

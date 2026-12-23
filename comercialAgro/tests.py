@@ -660,3 +660,66 @@ class ImoveisDoProdutorTests(TestCase):
         r = self.c.post(f'/comercialAgro/produtores/{self.p.id}/imoveis/', {'codigo': 'RS-1-B', 'remover': True}, format='json')
         self.p.refresh_from_db()
         self.assertEqual((self.p.car_codigo, [i['codigo'] for i in r.data['imoveis']]), ('RS-2-C', ['RS-2-C']))
+
+
+class PedidosAcompanhamentoTests(TestCase):
+    """23/12/2026 — aba Pedidos (acompanhamento pedido a pedido do SGA)."""
+
+    LINHA = {'pedido': 140687, 'data': date(2026, 12, 18), 'sit': 0, 'bloq': 'N', 'repcod': 82, 'vendedor': 'PAULO',
+             'cliente': 15843, 'nome': 'JORGE', 'fantasia': 'LAERTON', 'documento': '1', 'cidade_cliente': 'INDEPENDENCIA-RS',
+             'local_cod': 0, 'local_nome': 'VL SAO MIGUEL', 'local_cidade': 'INDEPENDENCIA-RS', 'prazo_texto': '30', 'obs': None,
+             'resp_frete': 1, 'seq': 1, 'produto': 4, 'descricao': 'CALCARIO AGRICOLA DB - BIG BAG', 'unidade': 'TN',
+             'toneladas': 40, 'valor': 4600, 'saldo_t': 0.5, 'carregado_t': 39.5, 'cancelado_t': 0, 'preco_t': 115,
+             'tabela': 'N', 'dif_tabela': -8}
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.vend_user = User.objects.create_user('paulo')
+        VendedorAgro.objects.create(user=self.vend_user, carteira='C2', repcods=[82])
+
+    def _rows(self, linhas, notas):
+        def f(sql, **_):
+            return [dict(n) for n in notas] if 'FROM NOTAFISCAL' in sql else [dict(l) for l in linhas]
+        return f
+
+    def test_status_residuo_e_notas(self):
+        from . import erp_agro
+        cancel = {**self.LINHA, 'pedido': 2, 'sit': 2, 'saldo_t': 40, 'carregado_t': 0}
+        aberto = {**self.LINHA, 'pedido': 3, 'saldo_t': 40, 'carregado_t': 0}
+        nota = {'pedido': 140687, 'cod': 9, 'num': 807723, 'sit': 1, 'emitida': date(2026, 12, 22), 'criado': date(2026, 12, 22),
+                'placa': 'JBS-2J91', 'motorista': 'JAIRO', 'peso': 39.5, 'total': 4542.5,
+                'natureza': 'SIMPLES FATURAMENTO', 'flag': 'SN' + 'N' * 30, 'nop': 5}
+        carreg = {**nota, 'pedido': 3, 'num': -900, 'sit': 0}
+        with mock.patch('pedidosVenda.erp._rows', side_effect=self._rows([self.LINHA, cancel, aberto], [nota, carreg])):
+            r = {p['pedido']: p for p in erp_agro.acompanhamento_pedidos([82], date(2026, 12, 1), date(2026, 12, 24), hoje=date(2026, 12, 23))}
+        self.assertEqual(r[140687]['status'], 'parcial')
+        self.assertTrue(r[140687]['residuo'])
+        self.assertEqual(r[140687]['notas'][0]['num'], 807723)
+        self.assertTrue(r[140687]['notas'][0]['faturamento'])
+        self.assertTrue(r[140687]['venda_futura'])    # Simples Faturamento: faturou sem carregar
+        self.assertEqual(r[140687]['prazo'], 30)
+        self.assertEqual(r[2]['status'], 'cancelado')
+        self.assertEqual(r[2]['saldo_t'], 0)          # cancelado não tem saldo a carregar
+        self.assertEqual(r[3]['status'], 'carregando')
+        self.assertEqual(r[3]['carregamentos_pendentes'][0]['num'], 900)
+
+    def test_abertos_so_com_saldo(self):
+        from . import erp_agro
+        feito = {**self.LINHA, 'pedido': 5, 'saldo_t': 0, 'carregado_t': 40}
+        with mock.patch('pedidosVenda.erp._rows', side_effect=self._rows([self.LINHA, feito], [])):
+            r = erp_agro.acompanhamento_pedidos([82], None, None, abertos=True, hoje=date(2026, 12, 23))
+        self.assertEqual([p['pedido'] for p in r], [140687])
+
+    def test_view_liga_cotacao_e_valida_periodo(self):
+        p = Produtor.objects.create(nome='Jorge')
+        vend = VendedorAgro.objects.get(user=self.vend_user)
+        Cotacao.objects.create(produtor=p, vendedor=vend, produto_cod=4, produto_nome='x', volume_t=40, preco=115,
+                               retirada=date(2026, 12, 1), prazo_dias=30, status='LANCADA', pedido_sga=140687)
+        c = APIClient(); c.force_authenticate(self.vend_user)
+        with mock.patch('comercialAgro.erp_agro.acompanhamento_pedidos', return_value=[{'pedido': 140687, 'status': 'aberto'}]) as m:
+            r = c.get('/comercialAgro/pedidos/?inicio=2026-12-01&fim=2026-12-23')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data['pedidos'][0]['cotacao']['pedido_sga'], 140687)
+        self.assertEqual(m.call_args.args[0], [82])   # vendedor vê só os códigos dele
+        self.assertEqual(c.get('/comercialAgro/pedidos/?inicio=2026-13-01').status_code, 400)
