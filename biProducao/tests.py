@@ -100,3 +100,31 @@ class OpcoesCascataProducaoTests(TestCase):
         op = opcoes_cascata(df, FILTROS, {'planta': ['CPV › FCM']})
         self.assertEqual(op['equipamento'], ['MG-01', 'MG-02'])
         self.assertEqual(op['planta'], ['ATM › FCB2', 'CPV › FCM'])
+
+
+class EstoqueCodigoGrupoTests(TestCase):
+    """23/12/2026: produto com código, filtros de grupo e espécie do item."""
+
+    def _painel(self, filtros=None):
+        from biProducao import estoque
+        itens = pd.DataFrame({'Cod_Estoque': [10, 20], 'Produto': ['CAL HIDRATADA', 'CALCARIO'], 'Peso': [1000.0, 1000.0],
+                              'Especie': ['SC', 'TN'], 'Grupo': ['CAL', 'CALCARIO AGRICOLA']})
+        pos = pd.DataFrame({'ESTOQUE_CODIGO': [10, 20], 'EMPRESA_FILIAL': ['DB', 'DB'], 'FABRICA': [1, 1],
+                            'DATA': pd.to_datetime(['2026-10-01', '2026-10-01']), 'Q': [5.0, 7.0]})
+        vazio = pd.DataFrame({'ESTOQUE_CODIGO': [], 'EMPRESA_FILIAL': [], 'FABRICA': [], 'DATA': pd.to_datetime([]), 'Q': [], 'TIPO': []})
+        with mock.patch.object(estoque, '_cadastros', return_value=(itens, {1: 'FCM'})), \
+             mock.patch.object(estoque, 'calc_do_cache', return_value=pd.DataFrame(columns=pos.columns)), \
+             mock.patch.object(estoque, '_ler_movimentos', return_value=pos), \
+             mock.patch.object(estoque, '_ler_fluxos', return_value={'producao': vazio, 'vendas': vazio, 'transf': vazio}):
+            return estoque.painel(date(2026, 11, 1), date(2026, 11, 30), filtros)
+
+    def test_codigo_grupo_e_filtro(self):
+        d = self._painel()
+        prods = {p['chave']: p for p in d['fabricas'][0]['produtos']}
+        self.assertIn('10 · CAL HIDRATADA', prods)
+        self.assertEqual(prods['10 · CAL HIDRATADA']['codigo'], 10)
+        self.assertEqual(prods['20 · CALCARIO']['grupo'], 'CALCARIO AGRICOLA')
+        self.assertEqual(d['opcoes']['grupo'], ['CAL', 'CALCARIO AGRICOLA'])
+        self.assertEqual(d['opcoes']['tipo'], ['SC', 'TN'])
+        f = self._painel({'grupo': ['CAL']})
+        self.assertEqual(f['totais']['final'], 5.0)

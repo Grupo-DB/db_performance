@@ -29,7 +29,8 @@ logger = logging.getLogger(__name__)
 
 CHAVE_CALC = 'bi:prod:estoque_calc'
 CACHE_CALC = 2 * 60 * 60
-FILTROS = {'unidade': 'UNIDADE', 'fabrica': 'FABRICA', 'produto': 'PRODUTO'}
+# 23/12/2026: + grupo do almoxarifado e espécie do item; o produto sai com o código ("1234 · NOME").
+FILTROS = {'unidade': 'UNIDADE', 'fabrica': 'FABRICA', 'grupo': 'GRUPO', 'tipo': 'TIPO_ITEM', 'produto': 'PRODUTO'}
 
 
 def _cache_compartilhado():
@@ -71,12 +72,14 @@ def calc_do_cache() -> pd.DataFrame | None:
 
 # ── leitura ─────────────────────────────────────────────────────────────────
 def _cadastros() -> tuple[pd.DataFrame, dict]:
-    chave = 'bi:prod:est_cadastros'
+    chave = 'bi:prod:est_cadastros:v2'
     v = cache.get(chave)
     if v is None:
         itens = _ler_sem_periodo('est_itens')
         itens['Produto'] = itens['Produto'].map(_txt)
         itens['Peso'] = pd.to_numeric(itens['Peso'], errors='coerce').fillna(0.0)
+        itens['Grupo'] = (itens['Grupo'] if 'Grupo' in itens else pd.Series('', index=itens.index)).map(lambda s: _txt(s) or 'Sem grupo')
+        itens['Especie'] = itens['Especie'].map(lambda s: _txt(s) or '—')
         fab = _ler_sem_periodo('fabricas')
         nomes = {int(r.FABRICA_CODIGO): _txt(r.FABRICA) for r in fab.itertuples() if r.FABRICA_CODIGO is not None}
         v = (itens, nomes)
@@ -120,7 +123,7 @@ def _ler_fluxos(desde: date, ate: date) -> dict[str, pd.DataFrame]:
 def _rotular(df: pd.DataFrame, itens: pd.DataFrame, fabricas: dict, especie: str) -> pd.DataFrame:
     """Unidade, fábrica (nome), produto e a quantidade na espécie pedida (TN ou unidades)."""
     if df.empty:
-        return df.assign(UNIDADE=[], FABRICA=[], PRODUTO=[], V=[])
+        return df.assign(UNIDADE=[], FABRICA=[], PRODUTO=[], GRUPO=[], TIPO_ITEM=[], CODIGO=[], V=[])
     i = itens.set_index('Cod_Estoque')
     cod = pd.to_numeric(df['ESTOQUE_CODIGO'], errors='coerce')
     fab = pd.to_numeric(df['FABRICA'], errors='coerce')
@@ -128,7 +131,11 @@ def _rotular(df: pd.DataFrame, itens: pd.DataFrame, fabricas: dict, especie: str
     return df.assign(
         UNIDADE=df['EMPRESA_FILIAL'].map(_txt),
         FABRICA=fab.map(lambda x: fabricas.get(int(x), f'Local {int(x)}') if pd.notna(x) and x > 0 else 'Sem fábrica'),
-        PRODUTO=cod.map(i['Produto']).fillna(cod.astype('Int64').astype(str)),
+        PRODUTO=[f'{int(c)} · {n}' if pd.notna(c) and isinstance(n, str) else (str(int(c)) if pd.notna(c) else '—')
+                 for c, n in zip(cod, cod.map(i['Produto']))],
+        GRUPO=cod.map(i['Grupo']).fillna('Sem grupo'),
+        TIPO_ITEM=cod.map(i['Especie']).fillna('—'),
+        CODIGO=cod.astype('Int64'),
         V=df['Q'] * fator,
     )
 
@@ -176,9 +183,20 @@ def painel(desde: date | None = None, ate: date | None = None, filtros: dict | N
     def linha(nome, s):
         return {'chave': nome, **{c: _r(s[c]) for c in colunas}}
 
+    # Código, grupo e espécie de cada produto (para a tabela e o Excel).
+    info = pd.concat([pos[['PRODUTO', 'CODIGO', 'GRUPO', 'TIPO_ITEM']], prod[['PRODUTO', 'CODIGO', 'GRUPO', 'TIPO_ITEM']]]) \
+        .drop_duplicates('PRODUTO').set_index('PRODUTO')
+
+    def linha_prod(nome, s):
+        d = linha(nome, s)
+        if nome in info.index:
+            r = info.loc[nome]
+            d.update(codigo=int(r['CODIGO']) if pd.notna(r['CODIGO']) else None, grupo=r['GRUPO'], tipo=r['TIPO_ITEM'])
+        return d
+
     fabricas_out = []
     for fab, g in tab.groupby(level=0):
-        prods = [linha(p, r) for (_, p), r in g.iterrows()]
+        prods = [linha_prod(p, r) for (_, p), r in g.iterrows()]
         prods.sort(key=lambda x: -abs(x['final'] or 0))
         fabricas_out.append({**linha(fab, g.sum()), 'produtos': prods})
     fabricas_out.sort(key=lambda x: -abs(x['final'] or 0))
@@ -206,7 +224,8 @@ def painel(desde: date | None = None, ate: date | None = None, filtros: dict | N
     tot = tab.sum()
     # Opções sobre os dados SEM filtro, em cascata: antes saíam dos já filtrados e a lista de fábricas encolhia
     # para a escolhida, sem dar para marcar outra.
-    opcoes_base = pd.concat([pos_todos[['UNIDADE', 'FABRICA', 'PRODUTO']], prod_todos[['UNIDADE', 'FABRICA', 'PRODUTO']]])
+    cols = list(FILTROS.values())
+    opcoes_base = pd.concat([pos_todos[cols], prod_todos[cols]])
     return {
         'periodo': {'desde': desde.isoformat(), 'ate': ate.isoformat()},
         'especie': especie,
