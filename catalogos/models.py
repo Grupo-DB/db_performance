@@ -783,3 +783,23 @@ class ObservacaoItem(models.Model):
     class Meta:
         verbose_name = 'Observação de item'
         verbose_name_plural = 'Observações de item'
+
+
+class PainelTv(models.Model):
+    """24/12/2026 — Modo TV do Suprimentos: painel montado na tela (telas que giram, cada uma com blocos).
+
+    `config` guarda tudo o que é editável (telas, blocos, tamanhos, filtros, tempos, tema); o formato é
+    do front (pages/catalogos/tv/tv-modelo.ts) — o backend só confere que é um objeto JSON com `telas`.
+    """
+    nome = models.CharField(max_length=80)
+    config = models.JSONField(default=dict)
+    criado_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    atualizado_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    criado_em = models.DateTimeField(auto_now_add=True)
+    atualizado_em = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['nome', 'id']
+
+    def __str__(self):
+        return self.nome

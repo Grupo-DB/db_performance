@@ -1,5 +1,6 @@
 from . import views_pecas
 from django.urls import path, include
+from . import tv
 from rest_framework.routers import DefaultRouter
 
 from .views import (
@@ -50,6 +51,9 @@ urlpatterns = [
     path('erp/almoxarifado/prazos/',  almoxarifado_prazo,   name='erp-almoxarifado-prazos'),
     path('erp/almoxarifado/indicadores/', almoxarifado_indicadores, name='erp-almoxarifado-indicadores'),
     path('erp/almoxarifado/posicao/', almoxarifado_posicao, name='erp-almoxarifado-posicao'),
+    # 24/12/2026: Modo TV do Suprimentos
+    path('tv/paineis/', tv.paineis_tv, name='tv-paineis'),
+    path('tv/paineis/<int:pk>/', tv.painel_tv, name='tv-painel'),
     path('erp/almoxarifado/criticos/', almoxarifado_criticos, name='erp-almoxarifado-criticos'),
     path('erp/almoxarifado/criticos/grupos/', almoxarifado_criticos_grupos, name='erp-almoxarifado-criticos-grupos'),
     path('erp/almoxarifado/criticos/embalagens/', almoxarifado_criticos_embalagens, name='erp-almoxarifado-criticos-embalagens'),
