@@ -145,6 +145,7 @@ INSTALLED_APPS = [
     'manutencaoPesada',
     'posCompra',
     'ativosTI',
+    'gestaoAcessos',
 ]
 
 MIDDLEWARE = [
