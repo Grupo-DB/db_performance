@@ -17,6 +17,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import avisos, custos, erp_agro, regras, vinculo
+from . import orcamento
 from .models import Contato, Cotacao, ImovelProdutor, MetaAgro, NotificacaoAgro, Produtor, VendedorAgro, nome_usuario
 from .serializers import (ContatoSerializer, CotacaoSerializer, MetaAgroSerializer, NotificacaoAgroSerializer,
                           ProdutorSerializer, VendedorAgroSerializer)
@@ -577,7 +578,8 @@ class CotacaoViewSet(viewsets.ModelViewSet):
     http_method_names = ['get', 'post']
 
     def get_queryset(self):
-        qs = Cotacao.objects.select_related('produtor', 'vendedor__user', 'decidido_por', 'lancado_por', 'autor')
+        qs = (Cotacao.objects.select_related('produtor', 'vendedor__user', 'decidido_por', 'lancado_por', 'autor')
+              .annotate(n_orc=Count('orcamentos')))
         modo = self.request.query_params.get('modo', 'minhas')
         u = self.request.user
         if modo == 'aprovacao' and eh_gestor(u):
@@ -629,7 +631,8 @@ class CotacaoViewSet(viewsets.ModelViewSet):
         vd = ser.validated_data
         liquido = regras.preco_liquido(vd['preco'], vd.get('bonificacao'), vd.get('bonificacao_tipo') or 'MAIS',
                                        vd.get('bonificacao_base'))
-        direto = not regras.precisa_aprovacao(liquido, vd['prazo_dias'], padrao)
+        # 29/12/2026: frete e espalhação não têm preço de referência: com eles a cotação sempre vai ao gestor.
+        direto = not regras.precisa_aprovacao(liquido, vd['prazo_dias'], padrao) and not (vd.get('frete_t') or vd.get('espalhacao_t'))
         return dict(produto_nome=itens[prod]['descricao'], unidade=itens[prod]['unidade'], preco_padrao=padrao,
                     pendencia_credito=pendencia, retirada=regras.primeiro_do_mes(vd['retirada']),
                     status='APROVADA' if direto else 'AGUARDANDO', aprovada_direto=direto,
@@ -693,6 +696,22 @@ class CotacaoViewSet(viewsets.ModelViewSet):
         if ve_custo(request.user):
             dados.update(_custo_cotacao(c.produto_cod, c.filial, c.preco_liquido, c.prazo_final))
         return Response(dados)
+
+    @action(detail=True, methods=['get', 'post'])
+    def orcamentos(self, request, pk=None):
+        """29/12/2026: GET = orçamentos já emitidos (com o conteúdo congelado); POST = emite um novo (validade, pagamento, obs)."""
+        c = self.get_object()
+        if request.method == 'GET':
+            return Response([orcamento.serializar(o) for o in c.orcamentos.select_related('emitido_por')])
+        dono = (c.vendedor and c.vendedor.user_id == request.user.pk) or c.autor_id == request.user.pk
+        if not (dono or eh_gestor(request.user) or eh_interno(request.user)):
+            return Response({'detail': 'Só o vendedor da cotação, o gestor ou o interno emitem o orçamento.'}, status=403)
+        d = request.data
+        try:
+            o = orcamento.emitir(c, request.user, d.get('validade_dias'), d.get('forma_pagamento') or '', d.get('observacao') or '')
+        except orcamento.OrcamentoInvalido as exc:
+            return Response({'detail': str(exc)}, status=400)
+        return Response(orcamento.serializar(o), status=201)
 
     @action(detail=True, methods=['post'], permission_classes=[EhGestor])
     def decidir(self, request, pk=None):

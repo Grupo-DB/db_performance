@@ -128,6 +128,7 @@ class CotacaoSerializer(serializers.ModelSerializer):
     volume_bonificado = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
     volume_nota = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)
     prazo_final = serializers.IntegerField(read_only=True)
+    n_orcamentos = serializers.SerializerMethodField()
 
     class Meta:
         model = Cotacao
@@ -136,7 +137,7 @@ class CotacaoSerializer(serializers.ModelSerializer):
             'vendedor', 'vendedor_nome', 'carteira', 'status', 'status_rotulo',
             'produto_cod', 'produto_nome', 'unidade', 'filial', 'volume_t', 'retirada',
             'preco', 'preco_padrao', 'prazo_dias', 'data_pagamento', 'parcelas', 'justificativa', 'pendencia_credito',
-            'bonificacao', 'bonificacao_tipo', 'bonificacao_base', 'editada_em', 'preco_liquido', 'volume_bonificado', 'volume_nota', 'calagem',
+            'bonificacao', 'bonificacao_tipo', 'bonificacao_base', 'frete_t', 'espalhacao_t', 'n_orcamentos', 'editada_em', 'preco_liquido', 'volume_bonificado', 'volume_nota', 'calagem',
             'a_vista', 'desconto', 'desconto_efetivo', 'preco_final', 'prazo_final',
             'decidido_por_nome', 'decidido_em', 'aprovada_direto', 'aprovada_em',
             'contra_preco', 'contra_prazo', 'contra_condicao', 'contra_condicao_rotulo', 'recado', 'respondida_em',
@@ -147,10 +148,25 @@ class CotacaoSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [f for f in fields if f not in (
             'produtor', 'contato', 'produto_cod', 'filial', 'volume_t', 'retirada', 'preco', 'prazo_dias', 'data_pagamento', 'parcelas', 'justificativa',
-            'bonificacao', 'bonificacao_tipo', 'bonificacao_base', 'calagem')]
+            'bonificacao', 'bonificacao_tipo', 'bonificacao_base', 'calagem', 'frete_t', 'espalhacao_t')]
 
     def get_vendedor_nome(self, o):
         return o.vendedor.nome if o.vendedor else _nome(o.autor)
+
+    def get_n_orcamentos(self, o):
+        n = getattr(o, 'n_orc', None)
+        return n if n is not None else (o.orcamentos.count() if o.pk else 0)
+
+    def _validar_rs_t(self, v, nome):
+        if v is not None and (v < 0 or v > 1000):
+            raise serializers.ValidationError(f'{nome} entre R$ 0 e R$ 1.000 por tonelada.')
+        return v or None
+
+    def validate_frete_t(self, v):
+        return self._validar_rs_t(v, 'Frete')
+
+    def validate_espalhacao_t(self, v):
+        return self._validar_rs_t(v, 'Espalhação')
 
     def get_carteira(self, o):
         return o.vendedor.carteira if o.vendedor else ''

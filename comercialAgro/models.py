@@ -242,6 +242,10 @@ class Cotacao(models.Model):
                                         default='MAIS')
     # 16/12/2026: preço de venda de referência da bonificação (padrão R$ 90 no app); vazio = o preço da cotação.
     bonificacao_base = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    # 29/12/2026: frete e espalhação (R$/t) cobrados à parte, como no orçamento em Excel do comercial;
+    # entram na aprovação do gestor. Vazio = sem frete (FOB) / sem espalhação.
+    frete_t = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    espalhacao_t = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
     # Editada pelo vendedor antes do cliente fechar (volta para a regra de aprovação).
     editada_em = models.DateTimeField(null=True, blank=True)
     calagem = models.JSONField(default=dict, blank=True)
@@ -304,6 +308,30 @@ class Cotacao(models.Model):
     @property
     def prazo_final(self) -> int:
         return self.contra_prazo if self.contra_prazo is not None and self.respondida_em else self.prazo_dias
+
+
+class OrcamentoAgro(models.Model):
+    """
+    29/12/2026: orçamento entregue ao cliente (modelo "ORÇAMENTO (EXCEL).xlsx"), emitido a partir da cotação.
+    Os valores ficam congelados em `dados` na emissão: reimprimir dá o mesmo documento mesmo que a cotação
+    ou o cadastro do cliente mudem depois. Número sequencial por ano (numero/ano).
+    """
+    cotacao = models.ForeignKey(Cotacao, on_delete=models.CASCADE, related_name='orcamentos')
+    ano = models.PositiveSmallIntegerField()
+    numero = models.PositiveIntegerField()
+    validade_dias = models.PositiveSmallIntegerField(default=30)
+    forma_pagamento = models.CharField(max_length=120, blank=True, default='')
+    observacao = models.TextField(blank=True, default='')
+    dados = models.JSONField(default=dict)
+    emitido_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, related_name='+')
+    emitido_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-emitido_em']
+        constraints = [models.UniqueConstraint(fields=['ano', 'numero'], name='orcamento_agro_numero_ano')]
+
+    def __str__(self):
+        return f'Orçamento {self.numero}/{self.ano}'
 
 
 class AreaPlantada(models.Model):
