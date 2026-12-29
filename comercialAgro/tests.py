@@ -652,14 +652,44 @@ class ImoveisDoProdutorTests(TestCase):
         self.p.save()
         r = self.c.get(f'/comercialAgro/produtores/{self.p.id}/imoveis/')
         self.assertEqual((r.data['principal'], len(r.data['imoveis'])), ('RS-1-B', 3))
-        # imóvel é de um produtor só
+        # 29/12/2026: a fazenda pode ter vários clientes (família) — ligar outro não tira o João
         outro = Produtor.objects.create(nome='Maria', vendedor=VendedorAgro.objects.get())
         self.c.post(f'/comercialAgro/produtores/{outro.id}/imoveis/', {'codigo': 'RS-1-A'}, format='json')
-        self.assertEqual(ImovelProdutor.objects.get(codigo='RS-1-A').produtor, outro)
+        self.c.post(f'/comercialAgro/produtores/{outro.id}/imoveis/', {'codigo': 'RS-1-A'}, format='json')  # repetido não duplica
+        self.assertEqual(sorted(ImovelProdutor.objects.filter(codigo='RS-1-A').values_list('produtor__nome', flat=True)), ['João', 'Maria'])
         # desligar o principal promove o próximo
         r = self.c.post(f'/comercialAgro/produtores/{self.p.id}/imoveis/', {'codigo': 'RS-1-B', 'remover': True}, format='json')
         self.p.refresh_from_db()
-        self.assertEqual((self.p.car_codigo, [i['codigo'] for i in r.data['imoveis']]), ('RS-2-C', ['RS-2-C']))
+        self.assertEqual((self.p.car_codigo, [i['codigo'] for i in r.data['imoveis']]), ('RS-1-A', ['RS-1-A', 'RS-2-C']))
+
+
+class ImovelVariosClientesTests(TestCase):
+    """29/12/2026: família com cadastros separados comprando para a mesma fazenda."""
+
+    def test_prospeccao_lista_todos_e_situacao_do_melhor(self):
+        from datetime import timedelta as td
+        from unittest import mock
+        from django.utils import timezone as tz
+        from .models import BuscaCarMunicipio, ImovelCar
+        u = User.objects.create_user('paulo')
+        v = VendedorAgro.objects.create(user=u, repcods=[82])
+        c = APIClient(); c.force_authenticate(u)
+        geo = {'type': 'MultiPolygon', 'coordinates': [[[[-53.6, -28.6], [-53.5, -28.6], [-53.5, -28.5], [-53.6, -28.6]]]]}
+        ImovelCar.objects.create(codigo='RS-9-F', municipio_ibge=4306106, municipio='X', area_ha=300, latitude=-28.6, longitude=-53.6, geometria=geo)
+        BuscaCarMunicipio.objects.create(municipio_ibge=4306106, area_minima=5, total=1)
+        pai = Produtor.objects.create(nome='Pai', car_codigo='RS-9-F', vendedor=v, cliente_sga=10)
+        filho = Produtor.objects.create(nome='Filho', vendedor=v, cliente_sga=11)
+        c.post(f'/comercialAgro/produtores/{filho.id}/imoveis/', {'codigo': 'RS-9-F'}, format='json')
+        hoje = tz.localdate()
+        with mock.patch('comercialAgro.views.erp_agro.ultimas_compras', return_value={10: hoje - td(days=900), 11: hoje - td(days=20)}), \
+             mock.patch('comercialAgro.views.geo.mapa_lavoura', return_value=None):
+            r = c.get('/comercialAgro/prospeccao/', {'municipio': 4306106, 'min_ha': 5})
+        self.assertEqual(r.status_code, 200, r.data)
+        im = r.data['imoveis'][0]
+        self.assertEqual(im['situacao'], 'cliente')          # o filho comprou há 20 dias
+        self.assertEqual(im['produtor']['nome'], 'Filho')     # o melhor vem primeiro
+        self.assertEqual([p['nome'] for p in im['produtores']], ['Filho', 'Pai'])
+        self.assertEqual(im['produtores'][1]['situacao'], 'ex_cliente')
 
 
 class PedidosAcompanhamentoTests(TestCase):

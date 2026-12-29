@@ -332,7 +332,8 @@ class ProdutorViewSet(viewsets.ModelViewSet):
     def imoveis(self, request, pk=None):
         """22/12/2026: todos os imóveis do CAR do produtor (com o desenho), para mostrar juntos no mapa.
 
-        POST {codigo, remover?}: liga mais um imóvel ao produtor (tirando de quem tinha) ou desliga.
+        POST {codigo, remover?}: liga mais um imóvel ao produtor ou desliga. 29/12/2026: ligar não tira mais
+        de quem já tinha — a fazenda pode ter vários clientes (família com cadastros separados).
         """
         p = self.get_object()
         if request.method == 'POST':
@@ -346,7 +347,7 @@ class ProdutorViewSet(viewsets.ModelViewSet):
                     p.car_codigo = resto.codigo if resto else ''
                     p.save(update_fields=['car_codigo', 'atualizado_em'])
             else:
-                ImovelProdutor.objects.update_or_create(codigo=codigo, defaults={'produtor': p})
+                ImovelProdutor.objects.get_or_create(produtor=p, codigo=codigo)
                 if not p.car_codigo:
                     p.car_codigo = codigo
                     p.save(update_fields=['car_codigo', 'atualizado_em'])
@@ -1772,9 +1773,11 @@ class CarPontoView(APIView):
             return Response({'imovel': None, 'mapa_lavoura': geo.mapa_lavoura() is not None})
         mapa = geo.mapa_lavoura()
         o = _guardar_imovel(geo.com_lavoura(im, mapa))
-        v = ImovelProdutor.objects.filter(codigo=o.codigo).select_related('produtor').first()
-        ligado = {'id': v.produtor.id, 'nome': v.produtor.nome} if v else Produtor.objects.filter(car_codigo=o.codigo).values('id', 'nome').first()
-        return Response({'imovel': _imovel_json(o), 'produtor': ligado, 'mapa_lavoura': mapa is not None})
+        # 29/12/2026: todos os clientes da fazenda; 'produtor' continua sendo o primeiro (apps antigos).
+        ligados = _produtores_do_imovel([o.codigo]).get(o.codigo, [])
+        ligados = [{'id': p.id, 'nome': p.nome} for p in ligados]
+        return Response({'imovel': _imovel_json(o), 'produtor': ligados[0] if ligados else None, 'produtores': ligados,
+                         'mapa_lavoura': mapa is not None})
 
 
 class CarCodigoView(APIView):
@@ -1792,6 +1795,19 @@ class CarCodigoView(APIView):
                 return Response({'detail': 'Imóvel não encontrado no CAR.'}, status=404)
             o = _guardar_imovel(geo.com_lavoura(im, geo.mapa_lavoura()))
         return Response({'imovel': _imovel_json(o)})
+
+
+def _produtores_do_imovel(codigos: list[str]) -> dict[str, list]:
+    """29/12/2026: imóvel do CAR → todos os produtores ligados (lista do produtor + car_codigo antigo), sem repetir."""
+    saida: dict[str, list] = {}
+    vistos: set[tuple[str, int]] = set()
+    for v in ImovelProdutor.objects.filter(codigo__in=codigos).select_related('produtor').order_by('criado_em'):
+        if (v.codigo, v.produtor_id) not in vistos:
+            vistos.add((v.codigo, v.produtor_id)); saida.setdefault(v.codigo, []).append(v.produtor)
+    for p in Produtor.objects.filter(car_codigo__in=codigos):
+        if (p.car_codigo, p.id) not in vistos:
+            vistos.add((p.car_codigo, p.id)); saida.setdefault(p.car_codigo, []).append(p)
+    return saida
 
 
 class ProspeccaoView(APIView):
@@ -1832,33 +1848,41 @@ class ProspeccaoView(APIView):
         # A ordem que vale é a de baixo, em Python.
         qs = list(ImovelCar.objects.filter(municipio_ibge=ibge, area_ha__gte=minimo).exclude(status='CA').order_by())
         # 22/12/2026: pela lista de imóveis do produtor (cliente com várias propriedades), não só o car_codigo.
-        produtores = {v.codigo: v.produtor for v in ImovelProdutor.objects.filter(codigo__in=[o.codigo for o in qs]).select_related('produtor')}
-        produtores.update({p.car_codigo: p for p in Produtor.objects.filter(car_codigo__in=[o.codigo for o in qs]) if p.car_codigo not in produtores})
-        n_imoveis = dict(ImovelProdutor.objects.filter(produtor__in={p.id for p in produtores.values()})
+        # 29/12/2026: a fazenda pode ter vários clientes (família com cadastros separados); a situação é a
+        # do melhor deles e 'produtor' é esse (os outros vêm em 'produtores', com o principal primeiro).
+        por_imovel = _produtores_do_imovel([o.codigo for o in qs])
+        todos = {p.id: p for ps in por_imovel.values() for p in ps}
+        n_imoveis = dict(ImovelProdutor.objects.filter(produtor__in=todos)
                          .values('produtor').annotate(n=Count('id')).values_list('produtor', 'n'))
-        recentes = set(Contato.objects.filter(produtor__in=produtores.values(),
+        recentes = set(Contato.objects.filter(produtor__in=todos,
                                               data_hora__gte=timezone.now() - timedelta(days=regras.SEM_CONTATO_DIAS))
                        .values_list('produtor_id', flat=True))
         try:
-            ultimas = erp_agro.ultimas_compras([p.cliente_sga for p in produtores.values() if p.cliente_sga])
+            ultimas = erp_agro.ultimas_compras([p.cliente_sga for p in todos.values() if p.cliente_sga])
         except Exception as exc:
             logger.warning('Comercial Agro: prospecção sem compras do SGA: %s', exc)
             ultimas = {}
         corte = hoje - timedelta(days=regras.CLIENTE_ATIVO_DIAS)
-        linhas = []
-        for o in qs:
-            p = produtores.get(o.codigo)
-            ultima = ultimas.get(p.cliente_sga) if p and p.cliente_sga else None
-            situacao = ('cliente' if ultima and ultima >= corte
-                        else 'contato' if p and p.id in recentes
-                        else 'ex_cliente' if ultima
-                        else 'conhecido' if p else 'livre')
-            linhas.append({**_imovel_json(o, leve=True), 'situacao': situacao,
-                           'produtor': {'id': p.id, 'nome': p.nome, 'cliente_sga': p.cliente_sga,
-                                        'ultima_compra': ultima, 'imoveis': n_imoveis.get(p.id, 1)} if p else None})
-        chave = (lambda x: -(x['lavoura_ha'] or 0)) if mapa else (lambda x: -x['area_ha'])
         # Ex-cliente logo depois de "sem contato": é quem já comprou e parou — o mais fácil de recuperar.
         ordem = {'livre': 0, 'ex_cliente': 1, 'conhecido': 2, 'contato': 3, 'cliente': 4}
+
+        def sit(p, ultima):
+            return ('cliente' if ultima and ultima >= corte else 'contato' if p.id in recentes
+                    else 'ex_cliente' if ultima else 'conhecido')
+
+        linhas = []
+        for o in qs:
+            ps = []
+            for p in por_imovel.get(o.codigo, []):
+                ultima = ultimas.get(p.cliente_sga) if p.cliente_sga else None
+                ps.append({'id': p.id, 'nome': p.nome, 'cliente_sga': p.cliente_sga, 'ultima_compra': ultima,
+                           'imoveis': n_imoveis.get(p.id, 1), 'situacao': sit(p, ultima)})
+            # Melhor situação primeiro; empate: compra mais recente.
+            ps.sort(key=lambda x: (-ordem[x['situacao']], -(x['ultima_compra'].toordinal() if x['ultima_compra'] else 0)))
+            situacao = ps[0]['situacao'] if ps else 'livre'
+            linhas.append({**_imovel_json(o, leve=True), 'situacao': situacao,
+                           'produtor': ps[0] if ps else None, 'produtores': ps})
+        chave = (lambda x: -(x['lavoura_ha'] or 0)) if mapa else (lambda x: -x['area_ha'])
         linhas.sort(key=lambda x: (ordem[x['situacao']], chave(x)))
         pot = geo.potencial_t(sum(float(a.hectares) for a in AreaPlantada.objects.filter(
             municipio_ibge=ibge, ano=AreaPlantada.objects.order_by('-ano').values_list('ano', flat=True).first() or 0)))

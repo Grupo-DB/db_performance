@@ -160,7 +160,8 @@ class Produtor(models.Model):
         # 22/12/2026: car_codigo é o imóvel "principal"; todo imóvel que passa por ele fica na lista do produtor
         # (cliente com várias propriedades). Um imóvel é de um produtor só: o último a ligar fica com ele.
         if self.car_codigo:
-            ImovelProdutor.objects.update_or_create(codigo=self.car_codigo, defaults={'produtor': self})
+            # 29/12/2026: a mesma fazenda pode ser de vários clientes (família com cadastros separados): só acrescenta.
+            ImovelProdutor.objects.get_or_create(produtor=self, codigo=self.car_codigo)
 
 
 class Contato(models.Model):
@@ -380,11 +381,14 @@ class ImovelProdutor(models.Model):
     """
 
     produtor = models.ForeignKey(Produtor, on_delete=models.CASCADE, related_name='imoveis')
-    codigo = models.CharField(max_length=60, unique=True)
+    # 29/12/2026: deixou de ser único — a mesma fazenda pode ter vários clientes (pai, filhos, cônjuge com
+    # cadastros separados no SGA que compram para o mesmo local). Único é o par produtor + imóvel.
+    codigo = models.CharField(max_length=60, db_index=True)
     criado_em = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ['criado_em']
+        constraints = [models.UniqueConstraint(fields=['produtor', 'codigo'], name='imovel_produtor_unico')]
 
     def __str__(self):
         return f'{self.produtor} · {self.codigo}'
