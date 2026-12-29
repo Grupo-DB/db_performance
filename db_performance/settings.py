@@ -146,6 +146,7 @@ INSTALLED_APPS = [
     'posCompra',
     'ativosTI',
     'gestaoAcessos',
+    'financas',
 ]
 
 MIDDLEWARE = [
